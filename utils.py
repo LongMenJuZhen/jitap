@@ -1,0 +1,1 @@
+# 做个小功能，检测有没有ollama，没有的话，尝试用各个系统的包管理器安装(winget homebrew linux大家的环境都很复杂，除非是Arch的pacman，都叫用户自己安装。)
