@@ -8,13 +8,12 @@ Memory 模块 — jitap 的记忆层。
 
 用法：
     from Memory.settings import get_config, get_paths
-    from Memory.lib import LibMemory
-    from Memory.script import Script
     import Memory.script as script  # 用 save / get / get_related / ...
+    from Memory.lib import LibMemory  # 仅在需要 RAG 时才 import
 """
 
+# 注意：此处只导入 settings（轻量），script/lib 都不 eager import，
+# 否则会拉起 langchain_chroma / langchain_ollama / torch，阻塞 TUI 启动。
 from Memory.settings import get_config, get_paths
-from Memory.lib import LibMemory
-from Memory.script import Script
 
-__all__ = ["get_config", "get_paths", "LibMemory", "Script"]
+__all__ = ["get_config", "get_paths"]

@@ -22,6 +22,9 @@ class ScriptResult:
     description: str = ""
     is_new: bool = False
     script_id: str = ""
+    hotkey: str = ""
+    favorited: bool = False
+    use_count: int = 0
 
 
 class Agent:
@@ -95,7 +98,6 @@ class Agent:
         )
 
         code = response.content[0].text
-        # 简单提取标题：取代码第一行的注释或函数名
         title = self._extract_title(code, prompt)
 
         return ScriptResult(
@@ -106,7 +108,6 @@ class Agent:
 
     def generate_stream(self, prompt: str, lib_context: str = "", max_tokens: int = 4096) -> AsyncIterator[str]:
         """流式生成脚本，yield 代码片段。"""
-        import asyncio
         system = self._build_system_prompt(lib_context)
         user = self._build_user_prompt(prompt)
 
@@ -124,14 +125,12 @@ class Agent:
     def _extract_title(self, code: str, prompt: str) -> str:
         """从代码中提取标题。"""
         lines = code.strip().splitlines()
-        # 优先取第一行注释
         for line in lines[:5]:
             line = line.strip()
             if line.startswith("#"):
                 title = line.lstrip("#").strip()
                 if title and len(title) < 50:
                     return title
-        # fallback：取前20字 prompt
         return prompt[:20] + ("..." if len(prompt) > 20 else "")
 
     def generate_full(
@@ -140,14 +139,6 @@ class Agent:
         lib_memory_results: list,
         max_tokens: int = 4096,
     ) -> ScriptResult:
-        """带包上下文地生成脚本。
-
-        Args:
-            prompt: 用户指令
-            lib_memory_results: LibMemory.search() 返回的文档列表
-            max_tokens: 最大 token 数
-        """
-        # 构建库上下文
         if lib_memory_results:
             docs_text = "\n\n".join(
                 f"--- {doc.metadata.get('name', 'unknown')} ---\n{doc.page_content[:1000]}"
@@ -155,16 +146,11 @@ class Agent:
             )
         else:
             docs_text = "（无可用库文档）"
-
         return self.generate(prompt, lib_context=docs_text, max_tokens=max_tokens)
 
     # ======================== 高级接口（供 TUI 调用） ========================
 
     def search_history(self, query: str, top_k: int = 5) -> list[ScriptResult]:
-        """
-        根据用户 prompt 检索相关的历史脚本。
-        包装 Memory.script.get_related。
-        """
         from Memory import script
         scripts = script.get_related(query)[:top_k]
         return [
@@ -174,6 +160,9 @@ class Agent:
                 prompt=s.prompt,
                 description=f"📊 用了 {s.use_count} 次  │  {s.prompt[:30]}",
                 script_id=s.script_id,
+                hotkey=s.hotkey,
+                favorited=s.favorited,
+                use_count=s.use_count,
             )
             for s in scripts
         ]
@@ -184,9 +173,6 @@ class Agent:
         top_k: int = 3,
         use_thinking: bool = True,
     ):
-        """
-        流式生成脚本：先做 RAG 检索包，再调用 LLM。
-        """
         from Memory.lib import LibMemory
         lib = LibMemory()
         lib_results = lib.get_lib_memory(query, top_k=top_k)

@@ -14,7 +14,7 @@ jitap TUI — 用 Textual 构建的命令行交互界面。
     ├─────────────────────────┤
     │  输入框                  │
     ├─────────────────────────┤
-    │  操作按钮 + 快捷键提示     │  ← 底部
+    │  状态条 + 操作按钮 + 提示  │  ← 底部
     └─────────────────────────┘
 """
 
@@ -24,31 +24,36 @@ import asyncio
 import os
 import subprocess
 import tempfile
+import threading
 from enum import Enum, auto
-from typing import cast
+from typing import Optional, cast
 
 from rich.panel import Panel
 from rich.syntax import Syntax
 
 from textual.app import App, ComposeResult
+from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.reactive import reactive
+from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Label, ListItem, ListView, Static
 
 from Agent.main import Agent, ScriptResult
 
 
+# ======================== 辅助函数 ========================
+
 def _summarize_output(stdout: str, stderr: str, returncode: int) -> str:
     """把执行结果总结成 1-2 句话。"""
     parts = []
     if returncode == 0:
-        last = [l for l in (stdout or "").strip().splitlines() if l.strip()]
+        last = [line for line in (stdout or "").strip().splitlines() if line.strip()]
         if last:
             parts.append(f"✅ 成功。最后输出：「{last[-1][:120]}」")
         else:
             parts.append("✅ 成功（无输出）")
     else:
-        err = [l for l in (stderr or "").strip().splitlines() if l.strip()]
+        err = [line for line in (stderr or "").strip().splitlines() if line.strip()]
         if err:
             parts.append(f"❌ 失败（exit {returncode}）。错误：「{err[-1][:120]}」")
         else:
@@ -67,6 +72,137 @@ class Phase(Enum):
     REVIEW = auto()   # 审阅脚本
     EXEC = auto()     # 查看执行结果
 
+
+# ======================== 弹窗：Hotkey 建议 ========================
+
+class HotkeyModal(ModalScreen[Optional[str]]):
+    """为使用频繁的脚本建议快捷键。
+
+    返回值约定：
+        非空 str: 用户确认以此为快捷键
+        "": 用户跳过这一条（下次还会再问）
+        None: 用户中止本次会话（ESC 或「以后再说」），不再弹下一个
+    """
+
+    BINDINGS = [
+        Binding("escape", "cancel", "取消", show=False),
+    ]
+
+    DEFAULT_CSS = """
+    HotkeyModal {
+        align: center middle;
+    }
+    #hotkey-modal {
+        width: 60;
+        height: auto;
+        border: thick $accent;
+        background: $surface;
+        padding: 1 2;
+    }
+    #hotkey-title {
+        text-style: bold;
+        margin-bottom: 1;
+    }
+    #hotkey-desc {
+        margin-bottom: 1;
+        color: $text-muted;
+    }
+    #hotkey-input {
+        margin: 1 0;
+    }
+    #hotkey-buttons {
+        height: auto;
+        align: center middle;
+    }
+    #hotkey-buttons Button {
+        margin: 0 1;
+    }
+    """
+
+    def __init__(self, script_title: str, use_count: int, proposed: str) -> None:
+        super().__init__()
+        self.script_title = script_title
+        self.use_count = use_count
+        self.proposed = proposed
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="hotkey-modal"):
+            yield Static("💡 脚本使用频繁", id="hotkey-title")
+            yield Static(f"「{self.script_title}」已被使用 {self.use_count} 次。为它设置一个快捷键，下次敲几个字母就能直接调用。", id="hotkey-desc")
+            yield Static(f"建议：[b]{self.proposed}[/b]（可改）")
+            yield Input(value=self.proposed, id="hotkey-input", placeholder="快捷键")
+            with Horizontal(id="hotkey-buttons"):
+                yield Button("✅ 确认 [Enter]", id="hk-ok", variant="success")
+                yield Button("⏭ 跳过", id="hk-skip")
+                yield Button("🚪 以后再说", id="hk-later")
+
+    def _safe_update_status(self, **kwargs) -> None:
+        """线程安全地更新状态栏。事件循环关闭时静默忽略。"""
+        try:
+            self.call_from_thread(self._status.update_state, **kwargs)
+        except (RuntimeError, Exception):
+            pass  # event loop closed or app gone
+
+    def _safe_notify(self, msg: str, **kwargs) -> None:
+        try:
+            self.call_from_thread(self.notify, msg, **kwargs)
+        except (RuntimeError, Exception):
+            pass
+
+    def on_mount(self) -> None:
+        self.query_one("#hotkey-input", Input).focus()
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        self._ok()
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        bid = event.button.id
+        if bid == "hk-ok":
+            self._ok()
+        elif bid == "hk-skip":
+            self.dismiss("")      # 跳过本条，下次启动还会问
+        elif bid == "hk-later":
+            self.dismiss(None)    # 中止本次会话
+
+    def _ok(self) -> None:
+        v = self.query_one("#hotkey-input", Input).value.strip()
+        self.dismiss(v if v else "")
+
+    def action_cancel(self) -> None:
+        self.dismiss(None)
+
+
+# ======================== 状态栏 ========================
+
+class StatusBar(Static):
+    """底部状态条：阶段 / agent / ollama。"""
+
+    def __init__(self) -> None:
+        super().__init__("", id="status-bar")
+        self.phase_text = "INPUT"
+        self.agent_text = "⏳ agent"
+        self.ollama_text = "… ollama"
+
+    def update_state(
+        self,
+        phase: str | None = None,
+        agent: str | None = None,
+        ollama: str | None = None,
+    ) -> None:
+        if phase is not None:
+            self.phase_text = phase
+        if agent is not None:
+            self.agent_text = agent
+        if ollama is not None:
+            self.ollama_text = ollama
+        self.refresh_text()
+
+    def refresh_text(self) -> None:
+        text = f"[{self.phase_text:>7}] │ {self.agent_text:<14} │ {self.ollama_text}"
+        self.update(text)
+
+
+# ======================== 主 App ========================
 
 class JitapApp(App):
     """jitap 主应用。"""
@@ -171,6 +307,13 @@ class JitapApp(App):
         color: #888;
         text-style: dim;
     }
+
+    /* ===== 状态栏 ===== */
+    #status-bar {
+        height: 1;
+        color: #aaa;
+        text-style: dim;
+    }
     """
 
     # ---- 状态 ----
@@ -184,10 +327,28 @@ class JitapApp(App):
     _last_query: str = ""
     _exit_confirm: bool = False      # Ctrl+Q 第一次按下标记
     _exec_buffer: str = ""           # 执行日志缓存
+    _agent_ready: bool = False
+    _agent_error: str = ""
+    _agent_lock: threading.Lock
+    _agent: Agent | None
+    _hotkey_ask_stopped: bool = False
+    _running_proc: asyncio.subprocess.Process | None = None
+    _status: StatusBar
 
     def __init__(self) -> None:
         super().__init__()
-        self.agent = Agent()
+        self._agent_lock = threading.Lock()
+        self._agent = None
+
+    @property
+    def agent(self) -> Agent:
+        """懒加载 Agent，线程安全。首次访问会有 ~3s 阻塞（导入 anthropic）。"""
+        if self._agent is None:
+            with self._agent_lock:
+                if self._agent is None:
+                    self._agent = Agent()
+                    self._agent_ready = True
+        return self._agent
 
     def compose(self) -> ComposeResult:
         with Vertical(id="main-container"):
@@ -205,7 +366,7 @@ class JitapApp(App):
             # ---- 输入框 ----
             with Horizontal(id="input-box"):
                 yield Input(
-                    placeholder="输入你想让 AI 帮你做的事，然后按 ↑ 选择候选...",
+                    placeholder="输入你想让 AI 帮你做的事，敲几个首字母可调用历史脚本...",
                     id="command-input",
                 )
 
@@ -213,18 +374,121 @@ class JitapApp(App):
             with Horizontal(id="action-bar"):
                 yield Button("✅ 执行 [Y]", id="btn-run", variant="success")
                 yield Button("✏️ 编辑 [E]", id="btn-edit")
+                yield Button("💾 保存到历史", id="btn-save")
+
+            # ---- 状态条 ----
+            self._status = StatusBar()
+            yield self._status
 
             # ---- 快捷键提示（始终显示） ----
             yield Static(
-                "输入: ↑选候选  Enter确认  ESC清空  |  审阅: Y执行  E编辑  ESC返回  |  执行: ESC返回  O展开代码  |  全局: Ctrl+Q退出",
+                "输入: ↑↓选  Enter确认  ESC清空  |  审阅: Y执行  E编辑  S保存  ESC返回  "
+                "|  执行: ESC返回  O展开  Ctrl+C中断  |  全局: Ctrl+Q退出  ?帮助",
                 id="hint-bar",
             )
+
+    # ======================== 生命周期 ========================
+
+    def _safe_update_status(self, **kwargs) -> None:
+        """线程安全地更新状态栏。事件循环关闭时静默忽略。"""
+        try:
+            self.call_from_thread(self._status.update_state, **kwargs)
+        except (RuntimeError, Exception):
+            pass  # event loop closed or app gone
+
+    def _safe_notify(self, msg: str, **kwargs) -> None:
+        try:
+            self.call_from_thread(self.notify, msg, **kwargs)
+        except (RuntimeError, Exception):
+            pass
+
+    def on_mount(self) -> None:
+        """App 启动后：后台预热 agent，异步检查 ollama，seed 脚本，弹 hotkey 建议。"""
+        self._status.refresh_text()
+        # 1) 后台预热 agent（避免阻塞 UI）
+        threading.Thread(target=self._warmup_agent, daemon=True).start()
+        # 2) 后台检查 ollama
+        threading.Thread(target=self._check_ollama_bg, daemon=True).start()
+        # 3) seed 预制脚本（仅首次）
+        self._seed_scripts()
+        # 4) 弹 hotkey 建议（异步，不阻塞首帧）
+        self.set_timer(0.3, self._ask_hotkeys)
+
+    def _warmup_agent(self) -> None:
+        try:
+            _ = self.agent  # 触发构造
+            self._agent_ready = True
+            self._agent_error = ""
+            self._safe_update_status(agent="✓ agent")
+        except Exception as e:
+            self._agent_error = str(e)
+            self._safe_update_status(agent=f"✗ agent: {e[:20]}")
+
+    def _check_ollama_bg(self) -> None:
+        try:
+            from utils import check_ollama
+            ok, msg = check_ollama()
+            text = ("✓ " + msg) if ok else ("✗ " + msg)
+            self._safe_update_status(ollama=text[:60])
+            if not ok:
+                self._safe_notify(f"ollama 未就绪：{msg}", severity="warning", timeout=5)
+        except Exception as e:
+            self._safe_update_status(ollama=f"? {e}"[:60])
+
+    def _seed_scripts(self) -> None:
+        try:
+            from Memory.script import seed_if_empty
+            from Memory.seed_scripts import SEED_SCRIPTS
+            n = seed_if_empty(SEED_SCRIPTS)
+            if n:
+                self.notify(f"已注入 {n} 个预制脚本到历史库", timeout=3)
+        except Exception as e:
+            self.notify(f"注入预制脚本失败：{e}", severity="warning", timeout=3)
+
+    def _ask_hotkeys(self) -> None:
+        """弹第一个 hotkey 建议（若没有就什么都不做）。"""
+        if self._hotkey_ask_stopped:
+            return
+        try:
+            from Memory.script import get_hotkey_candidates
+            candidates = get_hotkey_candidates(threshold=3)
+        except Exception:
+            return
+        if not candidates:
+            return
+        self._push_next_hotkey_modal(candidates, 0)
+
+    def _push_next_hotkey_modal(self, candidates: list, idx: int) -> None:
+        if idx >= len(candidates):
+            return
+        s = candidates[idx]
+        from Memory.script import propose_hotkey
+        proposed = propose_hotkey(s.title)
+        modal = HotkeyModal(s.title, s.use_count, proposed or s.title[:2])
+
+        def _on_result(result: Optional[str]) -> None:
+            if result is None:
+                # 用户中止本次会话
+                self._hotkey_ask_stopped = True
+                return
+            if result:
+                # 用户确认了快捷键
+                try:
+                    from Memory.script import set_hotkey
+                    set_hotkey(s.script_id, result)
+                    self.notify(f"已为「{s.title}」设置快捷键 [b]{result}[/b]", timeout=3)
+                except Exception as e:
+                    self.notify(f"设置快捷键失败：{e}", severity="error", timeout=3)
+            # 继续下一个
+            self._push_next_hotkey_modal(candidates, idx + 1)
+
+        self.push_screen(modal, _on_result)
 
     # ======================== 状态变化 ========================
 
     def watch_phase(self, phase: Phase) -> None:
         """阶段切换时更新 UI 可见性。"""
-        # INPUT: 显示输入框，隐藏按钮，显示代码区，隐藏日志
+        self._status.update_state(phase=phase.name)
         if phase is Phase.INPUT:
             self.query_one("#input-box", Horizontal).remove_class("hidden")
             self.query_one("#action-bar", Horizontal).add_class("hidden")
@@ -233,25 +497,19 @@ class JitapApp(App):
             self.code_folded = False
             inp = self.query_one("#command-input", Input)
             inp.focus()
-
-        # REVIEW: 隐藏输入框，显示按钮，显示代码区，隐藏日志
         elif phase is Phase.REVIEW:
             self.query_one("#input-box", Horizontal).add_class("hidden")
             self.query_one("#action-bar", Horizontal).remove_class("hidden")
             self.query_one("#code-panel", VerticalScroll).remove_class("folded")
             self.query_one("#exec-panel", VerticalScroll).add_class("hidden")
             self.code_folded = False
-
-        # EXEC: 隐藏输入框，隐藏按钮，代码区按 code_folded 决定，显示日志
         elif phase is Phase.EXEC:
             self.query_one("#input-box", Horizontal).add_class("hidden")
             self.query_one("#action-bar", Horizontal).add_class("hidden")
             self.query_one("#exec-panel", VerticalScroll).remove_class("hidden")
-            # 代码区是否折叠由 code_folded 控制
             self._sync_code_fold()
 
     def watch_code_folded(self, folded: bool) -> None:
-        """代码折叠状态变化。"""
         self._sync_code_fold()
 
     def _sync_code_fold(self) -> None:
@@ -266,14 +524,24 @@ class JitapApp(App):
             self.candidates = []
             self.show_candidates = False
             return
-        self.candidates = self.agent.search_history(query)
-        self.show_candidates = True
+        if not self._agent_ready:
+            # agent 还没准备好，先空着
+            return
+        try:
+            self.candidates = self.agent.search_history(query)
+            self.show_candidates = True
+        except Exception as e:
+            self.notify(f"搜索历史失败：{e}", severity="warning", timeout=3)
+            self.candidates = []
+            self.show_candidates = False
 
     def watch_candidates(self, candidates: list[ScriptResult]) -> None:
         list_view = self.query_one("#candidate-list", ListView)
         list_view.clear()
         for script in candidates[:5]:
-            label = f"📜 {script.title}  │  {script.description[:35]}"
+            hotkey_badge = f" 🔖[b]{script.hotkey}[/b]" if script.hotkey else ""
+            fav = "⭐" if script.favorited else "📜"
+            label = f"{fav} {script.title}{hotkey_badge}  │  {script.description[:35]}"
             list_view.append(ListItem(Label(label)))
         list_view.append(ListItem(Label("🤖 叫 AI 写个新的...")))
         if list_view.children:
@@ -291,9 +559,12 @@ class JitapApp(App):
             theme="monokai",
             line_numbers=True,
         )
+        title = f"[bold]{script.title}[/bold]"
+        if script.hotkey:
+            title += f"  🔖 [b]{script.hotkey}[/b]"
         panel = Panel(
             syntax,
-            title=f"[bold]{script.title}[/bold]",
+            title=title,
             border_style="green" if script.is_new else "blue",
         )
         self.query_one("#code-content", Static).update(panel)
@@ -301,7 +572,6 @@ class JitapApp(App):
     def _stream_code(self, buffer: str) -> None:
         syntax = Syntax(buffer, "python", theme="monokai", line_numbers=True)
         self.query_one("#code-content", Static).update(syntax)
-        # 自动滚动到底
         scroll = self.query_one("#code-panel", VerticalScroll)
         scroll.scroll_end(animate=False)
 
@@ -310,13 +580,24 @@ class JitapApp(App):
     def on_input_changed(self, event: Input.Changed) -> None:
         self.query = event.value
         self._last_query = event.value
-        self._exit_confirm = False  # 输入内容变化时取消退出确认
+        self._exit_confirm = False
 
     def on_key(self, event) -> None:
-        # -- Ctrl+Q：两次退出 --
+        # 帮助
+        if event.key == "question_mark" and self.phase is Phase.INPUT:
+            self._show_help()
+            event.stop()
+            return
+
+        # Ctrl+C：EXEC 阶段中断脚本，否则按 Textual 默认
+        if event.key == "ctrl+c" and self.phase is Phase.EXEC:
+            asyncio.create_task(self._abort_running())
+            event.stop()
+            return
+
+        # Ctrl+Q：两次退出
         if event.key == "ctrl+q":
             if self.phase is not Phase.INPUT:
-                # 非输入阶段：Ctrl+Q 回到 INPUT
                 self._to_input()
                 event.stop()
                 return
@@ -325,16 +606,13 @@ class JitapApp(App):
                 self.notify("再按一次 Ctrl+Q 退出", severity="warning", timeout=2)
                 event.stop()
                 return
-            # 第二次：真正退出
             self.exit()
             return
 
-        # -- INPUT 阶段 --
         if self.phase is Phase.INPUT:
             if not self.show_candidates:
                 return
             list_view = self.query_one("#candidate-list", ListView)
-            # 候选列表在输入框上面，按上箭头进入
             if event.key == "up":
                 list_view.action_cursor_down()
                 event.stop()
@@ -345,11 +623,10 @@ class JitapApp(App):
                 self._confirm_selection()
                 event.stop()
             elif event.key == "escape":
-                self._to_input()  # 清空一切
+                self._to_input()
                 event.stop()
             return
 
-        # -- REVIEW 阶段 --
         if self.phase is Phase.REVIEW:
             if event.key == "y":
                 asyncio.create_task(self._action_run())
@@ -357,12 +634,14 @@ class JitapApp(App):
             elif event.key == "e":
                 self._action_edit()
                 event.stop()
+            elif event.key == "s":
+                asyncio.create_task(self._action_save_to_history())
+                event.stop()
             elif event.key == "escape":
                 self._to_input()
                 event.stop()
             return
 
-        # -- EXEC 阶段 --
         if self.phase is Phase.EXEC:
             if event.key == "escape":
                 self.phase = Phase.REVIEW
@@ -372,15 +651,51 @@ class JitapApp(App):
                 event.stop()
             return
 
+    def _show_help(self) -> None:
+        """显示快捷键 / hotkey 列表。"""
+        lines = [
+            "🛠  jitap 快捷键",
+            "",
+            "全局：",
+            "  Ctrl+Q  退出（按两次）",
+            "  Ctrl+C  中断正在执行的脚本",
+            "  ?       显示本帮助",
+            "",
+            "INPUT 阶段：",
+            "  ↑/↓     选候选",
+            "  Enter   确认选择 / 直接执行",
+            "  ESC     清空",
+            "",
+            "REVIEW 阶段：",
+            "  Y       执行",
+            "  E       在编辑器中编辑",
+            "  S       保存为新脚本到历史",
+            "  ESC     返回输入",
+            "",
+            "EXEC 阶段：",
+            "  O       展开/折叠代码",
+            "  ESC     返回审阅",
+        ]
+        try:
+            from Memory.script import get_all
+            scripts = get_all()
+            with_hk = [s for s in scripts if s.hotkey]
+            if with_hk:
+                lines.append("")
+                lines.append("已设快捷键的脚本：")
+                for s in with_hk:
+                    lines.append(f"  [b]{s.hotkey:<6}[/b] {s.title}  (用了 {s.use_count} 次)")
+        except Exception:
+            pass
+        self.notify(chr(10).join(lines), timeout=8)
+
     def _confirm_selection(self) -> None:
-        """确认当前高亮的候选项。"""
         list_view = cast(ListView, self.query_one("#candidate-list", ListView))
         idx = list_view.index
         if idx is None or idx < 0:
             return
 
-        # 先保存脚本，再清空 query（清空 query 会触发 candidates 重置）
-        if idx == len(self.candidates):  # 最后一个 = 叫 AI 写新的
+        if idx == len(self.candidates):
             asyncio.create_task(self._generate_new_script(self._last_query))
         else:
             self.selected_script = self.candidates[idx]
@@ -395,14 +710,32 @@ class JitapApp(App):
             self._to_input()
             return
 
-        self.phase = Phase.REVIEW  # 进入 REVIEW 开始流式显示
+        self.phase = Phase.REVIEW
         self.query_one("#code-content", Static).update("")
+        self.notify("🤖 正在生成脚本（首次加载 agent 可能较慢）...", timeout=3)
 
         buffer = ""
-        async for chunk in self.agent.generate_script(query):
-            buffer += chunk
-            self._stream_code(buffer)
-            await asyncio.sleep(0)
+        try:
+            async for chunk in self.agent.generate_script(query):
+                buffer += chunk
+                # 过滤掉内部控制标签
+                if chunk.startswith("__") and "__" in chunk[2:]:
+                    continue
+                self._stream_code(buffer)
+                await asyncio.sleep(0)
+        except Exception as e:
+            self.notify(f"生成失败：{e}", severity="error", timeout=5)
+            self._to_input()
+            return
+
+        # 清理 buffer 中的内部标签
+        for tag in ("__LIB_CONTEXT__:", "__THINKING__", "__THINKING_START__", "__TEXT_START__"):
+            if tag in buffer:
+                # 简单丢弃带标签的行
+                buffer = chr(10).join(
+                    line for line in buffer.splitlines()
+                    if not line.startswith("__") or tag not in line
+                )
 
         self.selected_script = ScriptResult(
             title=f"🤖 新脚本: {query[:20]}{'...' if len(query) > 20 else ''}",
@@ -410,15 +743,18 @@ class JitapApp(App):
             description=f"根据指令「{query}」AI 生成的脚本",
             is_new=True,
         )
+        self._render_code(self.selected_script)
 
     # ======================== 按钮事件 ========================
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
-        btn_id = event.button.id
-        if btn_id == "btn-run":
+        bid = event.button.id
+        if bid == "btn-run":
             asyncio.create_task(self._action_run())
-        elif btn_id == "btn-edit":
+        elif bid == "btn-edit":
             self._action_edit()
+        elif bid == "btn-save":
+            asyncio.create_task(self._action_save_to_history())
 
     async def _action_run(self) -> None:
         """执行脚本，进入 EXEC 阶段，异步不阻塞 UI。"""
@@ -426,7 +762,7 @@ class JitapApp(App):
             return
 
         self.phase = Phase.EXEC
-        self.code_folded = True  # 默认折叠代码，给日志让空间
+        self.code_folded = True
 
         log_widget = self.query_one("#exec-log", Static)
         log_widget.update("[yellow]>>> 正在执行...[/yellow]")
@@ -437,12 +773,21 @@ class JitapApp(App):
             f.write(self.selected_script.code)
             tmp_path = f.name
 
+        # 记录执行次数
+        if self.selected_script.script_id:
+            try:
+                from Memory.script import increment_use
+                increment_use(self.selected_script.script_id)
+            except Exception:
+                pass
+
         try:
             proc = await asyncio.create_subprocess_exec(
                 "python", tmp_path,
                 stdout=asyncio.subprocess.PIPE,
                 stderr=asyncio.subprocess.PIPE,
             )
+            self._running_proc = proc
             try:
                 stdout, stderr = await asyncio.wait_for(
                     proc.communicate(), timeout=30
@@ -452,19 +797,20 @@ class JitapApp(App):
                 await proc.wait()
                 log_widget.update("[bold red]⏱ 执行超时 (>30s)[/bold red]")
                 return
+            finally:
+                self._running_proc = None
 
-            # 修复乱码：先尝试 utf-8，失败用 gbk（Windows 常见）
             out_text = self._decode_output(stdout)
             err_text = self._decode_output(stderr)
 
             if proc.returncode == 0:
                 output = out_text or "（无输出）"
-                log_widget.update(f"[bold green]✅ 执行成功[/bold green]\n{output}")
+                summary = _summarize_output(out_text, err_text, proc.returncode)
+                log_widget.update(f"[bold green]✅ 执行成功[/bold green]\n{output}\n\n[dim]{summary}[/dim]")
             else:
                 err = err_text or "（未知错误）"
-                log_widget.update(
-                    f"[bold red]❌ 执行失败 (exit {proc.returncode})[/bold red]\n{err}"
-                )
+                summary = _summarize_output(out_text, err_text, proc.returncode)
+                log_widget.update(f"[bold red]❌ 执行失败 (exit {proc.returncode})[/bold red]\n{err}\n\n[dim]{summary}[/dim]")
         except Exception as e:
             log_widget.update(f"[bold red]💥 执行异常: {e}[/bold red]")
         finally:
@@ -473,9 +819,22 @@ class JitapApp(App):
             except OSError:
                 pass
 
+    async def _abort_running(self) -> None:
+        """中断正在执行的子进程。"""
+        proc = self._running_proc
+        if proc is None or proc.returncode is not None:
+            self.notify("没有正在执行的脚本", timeout=2)
+            return
+        try:
+            proc.kill()
+            await proc.wait()
+            self.query_one("#exec-log", Static).update("[bold yellow]⏹ 已被用户中断[/bold yellow]")
+            self.notify("已中断脚本执行", timeout=2)
+        except Exception as e:
+            self.notify(f"中断失败：{e}", severity="error", timeout=3)
+
     @staticmethod
     def _decode_output(data: bytes) -> str:
-        """解码子进程输出，优先 utf-8，fallback gbk。"""
         for enc in ("utf-8", "gbk", "gb2312", "cp1252"):
             try:
                 return data.decode(enc)
@@ -484,7 +843,6 @@ class JitapApp(App):
         return data.decode("utf-8", errors="replace")
 
     def _action_edit(self) -> None:
-        """在系统编辑器中打开脚本。"""
         if self.selected_script is None:
             return
         with tempfile.NamedTemporaryFile(
@@ -494,12 +852,35 @@ class JitapApp(App):
             tmp_path = f.name
         editor = os.environ.get("EDITOR") or ("notepad" if os.name == "nt" else "nano")
         subprocess.Popen([editor, tmp_path], shell=False)
-        self.notify("✏️ 已在编辑器打开", timeout=3)
+        self.notify("✏️ 已在编辑器打开，编辑保存后将自动更新历史", timeout=3)
+
+    async def _action_save_to_history(self) -> None:
+        """把当前 REVIEW 阶段的脚本保存到历史（如果是 AI 生成的）。"""
+        if self.selected_script is None or not self.selected_script.is_new:
+            self.notify("该脚本已在历史中，无需保存", timeout=2)
+            return
+        try:
+            from Memory.script import save
+            s = save(
+                title=self.selected_script.title.replace("🤖 新脚本: ", "").strip(),
+                code=self.selected_script.code,
+                prompt=self._last_query or self.selected_script.description,
+            )
+            self.selected_script = ScriptResult(
+                title=s.title,
+                code=s.code,
+                prompt=s.prompt,
+                description=f"📊 用了 {s.use_count} 次",
+                script_id=s.script_id,
+            )
+            self._render_code(self.selected_script)
+            self.notify(f"✅ 已保存到历史：{s.title}", timeout=3)
+        except Exception as e:
+            self.notify(f"保存失败：{e}", severity="error", timeout=3)
 
     # ======================== 阶段切换 ========================
 
     def _to_input(self) -> None:
-        """回到 INPUT 阶段，清空一切。"""
         self.phase = Phase.INPUT
         self.selected_script = None
         self.query = ""

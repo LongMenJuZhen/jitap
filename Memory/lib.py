@@ -13,8 +13,6 @@ import re
 from pathlib import Path
 from urllib.request import Request, urlopen
 
-from docling.datamodel.base_models import InputFormat
-from docling.document_converter import DocumentConverter
 from langchain_core.documents import Document
 from Memory.vector_store import VectorStore, get_vector_store
 
@@ -38,6 +36,9 @@ def _fetch_pypi_json(package_name: str) -> dict | None:
 
 def _extract_readme(info: dict) -> str | None:
     """从 PyPI info 中提取 README 内容（HTML -> Markdown via docling）。"""
+    from docling.datamodel.base_models import InputFormat
+    from docling.document_converter import DocumentConverter
+
     description = info.get("description", "")
     summary = info.get("summary", "")
 
@@ -158,4 +159,3 @@ class LibMemory:
     ) -> list[tuple[Document, float]]:
         """带相似度分数的语义检索。"""
         return self.vdb.similarity_search_with_score(query, k=top_k)
-

@@ -8,8 +8,6 @@ from __future__ import annotations
 
 import shutil
 import sys
-import urllib.request
-from urllib.error import URLError
 
 
 def is_ollama_installed() -> bool:
@@ -19,6 +17,8 @@ def is_ollama_installed() -> bool:
 
 def is_ollama_running(url: str = "http://localhost:11434") -> bool:
     """通过 HTTP 探针检查 ollama 服务在不在跑。"""
+    import urllib.request
+    from urllib.error import URLError
     try:
         req = urllib.request.Request(f"{url}/api/version")
         with urllib.request.urlopen(req, timeout=2) as resp:

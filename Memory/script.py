@@ -2,8 +2,9 @@
 脚本历史管理。
 
 设计：Chroma 向量库是**唯一真相**。所有脚本数据
-（title / code / prompt / use_count / created_at）都存在 Chroma 的
-metadata + page_content 里，Chroma 自己管持久化（lib_dir）。
+（title / code / prompt / use_count / created_at / hotkey /
+favorited / last_used_at）都存在 Chroma 的 metadata + page_content 里，
+Chroma 自己管持久化（lib_dir）。
 
 API 是纯函数式：每个函数内部自己拿 collection，不用类。
 """
@@ -12,8 +13,9 @@ from __future__ import annotations
 
 import logging
 import math
+import re
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 
 from langchain_core.documents import Document
@@ -23,6 +25,7 @@ logger = logging.getLogger(__name__)
 
 SIMILARITY_WEIGHT = 0.7
 USE_COUNT_WEIGHT = 0.3
+HOTKEY_BONUS = 1.0  # 精确命中 hotkey 时再加的额外分
 _SCRIPT_INDEX = "script_index"
 
 
@@ -35,6 +38,9 @@ class Script:
     prompt: str = ""
     use_count: int = 0
     created_at: str = ""
+    hotkey: str = ""
+    favorited: bool = False
+    last_used_at: str = ""
 
 
 def _collection():
@@ -44,7 +50,7 @@ def _collection():
 
 def _record_to_script(record: dict) -> Script:
     """Chroma 记录 → Script 值对象。"""
-    meta = record["metadata"]
+    meta = record["metadata"] or {}
     return Script(
         script_id=record["id"],
         title=meta.get("title", record["id"]),
@@ -52,6 +58,9 @@ def _record_to_script(record: dict) -> Script:
         prompt=meta.get("prompt", ""),
         use_count=int(meta.get("use_count", 0)),
         created_at=meta.get("created_at", ""),
+        hotkey=meta.get("hotkey", "") or "",
+        favorited=bool(meta.get("favorited", False)),
+        last_used_at=meta.get("last_used_at", "") or "",
     )
 
 
@@ -85,8 +94,33 @@ def get_all() -> list[Script]:
             result["ids"], result["documents"], result["metadatas"]
         )
     ]
-    scripts.sort(key=lambda s: s.use_count, reverse=True)
+    scripts.sort(key=lambda s: (s.favorited, s.use_count), reverse=True)
     return scripts
+
+
+def get_favorites() -> list[Script]:
+    """返回所有收藏的脚本。"""
+    return [s for s in get_all() if s.favorited]
+
+
+def get_by_hotkey(hotkey: str) -> Script | None:
+    """按快捷键（大小写不敏感）获取脚本。"""
+    if not hotkey:
+        return None
+    hk = hotkey.strip().lower()
+    for s in get_all():
+        if s.hotkey and s.hotkey.lower() == hk:
+            return s
+    return None
+
+
+def get_hotkey_candidates(threshold: int = 3, limit: int = 9) -> list[Script]:
+    """获取需要建议快捷键的脚本：use_count >= threshold 且没设过快捷键。"""
+    candidates = [
+        s for s in get_all()
+        if s.use_count >= threshold and not s.hotkey
+    ]
+    return candidates[:limit]
 
 
 def get_related(query: str) -> list[Script]:
@@ -94,23 +128,29 @@ def get_related(query: str) -> list[Script]:
     根据用户 prompt 检索相关脚本。
 
     排序策略：
-    - 空查询：按 use_count 倒序
-    - 有查询：语义相似度 × 0.7 + log(使用次数+1) × 0.3
+    - 空查询：按 (favorited, use_count) 倒序
+    - 有查询：
+        * 精确命中 hotkey 的脚本直接置顶（额外分 +HOTKEY_BONUS）
+        * 其余按 语义相似度 × 0.7 + log(使用次数+1) × 0.3
     """
     if not query.strip():
         return get_all()
 
+    q = query.strip()
+
+    # 1) 精确 hotkey 命中：直接放在最前
+    exact = get_by_hotkey(q)
+
     vdb = _collection()
     try:
-        results = vdb.similarity_search_with_score(query, k=20)
+        results = vdb.similarity_search_with_score(q, k=20)
     except Exception as e:
         logger.warning("向量检索失败: %s", e)
-        return get_all()
+        results = []
 
     if not results:
-        return get_all()
+        return ([exact] if exact else []) + get_all()
 
-    # 距离 → 相似度（1/(1+dist) 归一化到 0~1）
     sims = {
         doc.metadata.get("script_id", ""): 1.0 / (1.0 + float(score))
         for doc, score in results
@@ -120,11 +160,16 @@ def get_related(query: str) -> list[Script]:
     for script in get_all():
         sim = sims.get(script.script_id, 0.0)
         final = sim * SIMILARITY_WEIGHT + math.log(script.use_count + 1) * USE_COUNT_WEIGHT
+        if exact and script.script_id == exact.script_id:
+            final += HOTKEY_BONUS  # 精确 hotkey 命中额外加权
         if final > 0:
             scored.append((final, script))
 
     scored.sort(key=lambda x: x[0], reverse=True)
-    return [s for _, s in scored]
+    result = [s for _, s in scored]
+    if exact and exact.script_id not in {s.script_id for s in result}:
+        result = [exact] + result
+    return result
 
 
 # ======================== 写 ========================
@@ -144,14 +189,7 @@ def save(title: str, code: str, prompt: str = "") -> Script:
     except Exception:
         pass
     vdb.add_documents(
-        [Document(page_content=_index_text(script), metadata={
-            "script_id": script.script_id,
-            "title": script.title,
-            "code": script.code,
-            "prompt": script.prompt,
-            "use_count": script.use_count,
-            "created_at": script.created_at,
-        })],
+        [Document(page_content=_index_text(script), metadata=_meta_from_script(script))],
         ids=[script.script_id],
     )
     return script
@@ -177,6 +215,21 @@ def clear() -> None:
 
 # ======================== 改 metadata（不重嵌入） ========================
 
+def _meta_from_script(script: Script) -> dict:
+    """Script → Chroma metadata。"""
+    return {
+        "script_id": script.script_id,
+        "title": script.title,
+        "code": script.code,
+        "prompt": script.prompt,
+        "use_count": script.use_count,
+        "created_at": script.created_at,
+        "hotkey": script.hotkey,
+        "favorited": script.favorited,
+        "last_used_at": script.last_used_at,
+    }
+
+
 def _patch_metadata(script_id: str, patch: dict) -> bool:
     """Chroma 没有原生 patch，实现是 get → 改 → upsert 同文本。"""
     vdb = _collection()
@@ -195,12 +248,15 @@ def _patch_metadata(script_id: str, patch: dict) -> bool:
 
 
 def increment_use(script_id: str) -> None:
-    """将指定脚本的 use_count +1。只改 metadata，不重嵌入。"""
+    """将指定脚本的 use_count +1，更新最后使用时间。只改 metadata，不重嵌入。"""
     s = get(script_id)
     if s is None:
         return
     try:
-        _patch_metadata(script_id, {"use_count": s.use_count + 1})
+        _patch_metadata(script_id, {
+            "use_count": s.use_count + 1,
+            "last_used_at": datetime.now().isoformat(),
+        })
     except Exception as e:
         logger.warning("更新 use_count 失败: %s", e)
 
@@ -211,4 +267,97 @@ def update_code(script_id: str, new_code: str) -> bool:
         return _patch_metadata(script_id, {"code": new_code})
     except Exception as e:
         logger.warning("更新代码失败: %s", e)
+        return False
+
+
+# ======================== Hotkey / 收藏 ========================
+
+def propose_hotkey(title: str, max_len: int = 4) -> str:
+    """从脚本标题自动生成候选快捷键。
+
+    规则：
+    - 空白分隔的多 token：取每个 token 的首字符
+    - 单 token：取前 2 个字符
+    - 总长不超过 max_len，统一小写，去掉非字母数字
+    """
+    title = (title or "").strip()
+    if not title:
+        return ""
+    parts = title.split()
+    if len(parts) > 1:
+        raw = "".join(p[0] for p in parts if p)
+    else:
+        raw = parts[0][:2]
+    cleaned = re.sub(r"[^a-z0-9\u4e00-\u9fff]", "", raw.lower())
+    return cleaned[:max_len]
+
+
+def set_hotkey(script_id: str, hotkey: str) -> bool:
+    """设置脚本的快捷键。空字符串或 None 视为清除。"""
+    hk = re.sub(r"\s+", "", (hotkey or "").lower())[:8]
+    return _patch_metadata(script_id, {"hotkey": hk})
+
+
+def toggle_favorite(script_id: str) -> bool | None:
+    """切换脚本的收藏状态，返回切换后的新值（None 表示脚本不存在）。"""
+    s = get(script_id)
+    if s is None:
+        return None
+    new_val = not s.favorited
+    if _patch_metadata(script_id, {"favorited": new_val}):
+        return new_val
+    return None
+
+
+# ======================== 首次启动 seed ========================
+
+_SEEDED_FLAG = "__seeded__"
+
+
+def seed_if_empty(seed_scripts: list[dict]) -> int:
+    """脚本库为空时，注入预制脚本。
+
+    注入后会写一条空脚本（特殊 id 标记），确保下次启动不再注入。
+    seed_scripts 元素格式: {"title", "code", "prompt", "hotkey"(可选)}
+    返回新插入的脚本数量。
+    """
+    vdb = _collection()
+    existing_ids = vdb.get()["ids"]
+    if existing_ids:
+        return 0
+    inserted = 0
+    for spec in seed_scripts:
+        if not spec.get("title") or not spec.get("code"):
+            continue
+        s = save(
+            title=spec["title"],
+            code=spec["code"],
+            prompt=spec.get("prompt", ""),
+        )
+        if spec.get("hotkey"):
+            set_hotkey(s.script_id, spec["hotkey"])
+        inserted += 1
+    # 标记位：避免重复 seed
+    if inserted:
+        flag = Script(
+            script_id=_SEEDED_FLAG,
+            title="(seed-marker)",
+            code="",
+            created_at=datetime.now().isoformat(),
+        )
+        try:
+            vdb.add_documents(
+                [Document(page_content="seeded", metadata=_meta_from_script(flag))],
+                ids=[_SEEDED_FLAG],
+            )
+        except Exception as e:
+            logger.warning("写 seed 标记失败: %s", e)
+    return inserted
+
+
+def is_seeded() -> bool:
+    """是否已经 seed 过。"""
+    try:
+        return _SEEDED_FLAG in _collection().get()["ids"]
+    except Exception:
         return False
