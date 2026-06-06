@@ -1141,6 +1141,31 @@ class JitapApp(App):
             pass
         self.notify(chr(10).join(lines), timeout=8)
 
+
+    def _try_complete(self) -> None:
+        """尝试补全输入：先匹配快捷键，再匹配标题前缀。"""
+        q = self._last_query.strip()
+        if not q or q.startswith("/"):
+            return
+        try:
+            from Memory.script import get_all, get_by_hotkey
+            # 1) hotkey 精确匹配
+            s = get_by_hotkey(q)
+            if s and s.title != q:
+                # 填充为标题，但保留快捷键提示
+                self.query = s.title
+                self.notify(f"补全 → {s.title}  ([b]{s.hotkey}[/b])", timeout=2)
+                return
+            # 2) 标题前缀匹配
+            for s in get_all():
+                if s.title.startswith(q) and len(s.title) > len(q):
+                    self.query = s.title
+                    self.notify(f"补全 → {s.title}", timeout=1)
+                    return
+            self.notify("（无匹配）", timeout=1)
+        except Exception as e:
+            self.notify(f"补全失败: {e}", severity="warning", timeout=2)
+
     def _confirm_selection(self) -> None:
         list_view = cast(ListView, self.query_one("#candidate-list", ListView))
         idx = list_view.index
