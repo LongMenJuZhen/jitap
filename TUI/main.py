@@ -172,6 +172,222 @@ class HotkeyModal(ModalScreen[Optional[str]]):
         self.dismiss(None)
 
 
+
+
+# ======================== 脚本浏览器 ========================
+
+class ScriptsBrowserScreen(ModalScreen):
+    """浏览所有脚本，可删除 / 收藏 / 改 hotkey。"""
+
+    BINDINGS = [
+        Binding("escape", "dismiss", "返回"),
+        Binding("d", "delete", "删除"),
+        Binding("f", "favorite", "收藏"),
+        Binding("h", "hotkey", "快捷键"),
+    ]
+
+    DEFAULT_CSS = """
+    ScriptsBrowserScreen {
+        align: center middle;
+    }
+    #browser-container {
+        width: 90%;
+        height: 85%;
+        border: thick $accent;
+        background: $surface;
+        padding: 1 2;
+    }
+    #browser-title {
+        text-style: bold;
+        margin-bottom: 1;
+    }
+    #browser-list {
+        height: 1fr;
+        margin: 1 0;
+    }
+    ListItem.--highlight {
+        background: #004400;
+    }
+    #browser-hint {
+        color: $text-muted;
+        text-style: dim;
+    }
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        from Memory.script import get_all
+        self.scripts: list = get_all()
+        self.selected_idx = 0
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="browser-container"):
+            yield Static("📚  脚本浏览器", id="browser-title")
+            yield ListView(id="browser-list")
+            yield Static(
+                "Enter: 选  D: 删除  F: 收藏  H: 改快捷键  ESC: 返回",
+                id="browser-hint",
+            )
+
+    def on_mount(self) -> None:
+        self._refresh_list()
+
+    def _refresh_list(self) -> None:
+        lv = self.query_one("#browser-list", ListView)
+        lv.clear()
+        if not self.scripts:
+            lv.append(ListItem(Label("（暂无脚本）")))
+            return
+        for s in self.scripts:
+            hotkey = f" 📌[s]{s.hotkey}[/]" if s.hotkey else ""
+            fav = "⭐ " if s.favorited else "   "
+            last = s.last_used_at.split("T")[0] if s.last_used_at else "—"
+            label = (
+                f"{fav}{s.title}{hotkey}  "
+                f"│ 用了 {s.use_count} 次  │ {last}"
+            )
+            lv.append(ListItem(Label(label)))
+        if self.scripts:
+            lv.index = self.selected_idx
+
+    def on_list_view_highlighted(self, event) -> None:
+        lv = self.query_one("#browser-list", ListView)
+        if lv.index is not None and 0 <= lv.index < len(self.scripts):
+            self.selected_idx = lv.index
+
+    def on_list_view_selected(self, event) -> None:
+        self._select_current()
+
+    def _select_current(self) -> None:
+        if not self.scripts:
+            self.dismiss()
+            return
+        s = self.scripts[self.selected_idx]
+        from Agent.main import ScriptResult
+        result = ScriptResult(
+            title=s.title,
+            code=s.code,
+            prompt=s.prompt,
+            description=f"📊 用了 {s.use_count} 次",
+            script_id=s.script_id,
+            hotkey=s.hotkey,
+            favorited=s.favorited,
+            use_count=s.use_count,
+        )
+        self.dismiss(result)
+
+    def _refresh_from_db(self) -> None:
+        from Memory.script import get_all
+        self.scripts = get_all()
+        self.selected_idx = min(self.selected_idx, max(0, len(self.scripts) - 1))
+        self._refresh_list()
+
+    def action_delete(self) -> None:
+        if not self.scripts:
+            return
+        s = self.scripts[self.selected_idx]
+
+        def _on_confirm(yes: bool | None) -> None:
+            if yes:
+                try:
+                    from Memory.script import remove
+                    remove(s.script_id)
+                    self.notify(f"已删除：{s.title}", timeout=2)
+                    self._refresh_from_db()
+                except Exception as e:
+                    self.notify(f"删除失败：{e}", severity="error", timeout=3)
+            else:
+                self.notify("已取消删除", timeout=1)
+
+        self.app.push_screen(ConfirmScreen(f"删除「{s.title}」？"), _on_confirm)
+
+    def action_favorite(self) -> None:
+        if not self.scripts:
+            return
+        s = self.scripts[self.selected_idx]
+        from Memory.script import toggle_favorite
+        new = toggle_favorite(s.script_id)
+        if new is None:
+            self.notify("操作失败", severity="error", timeout=2)
+            return
+        self.notify(f"{'⭐ 已收藏' if new else '☆ 取消收藏'}：{s.title}", timeout=1)
+        self._refresh_from_db()
+
+    def action_hotkey(self) -> None:
+        if not self.scripts:
+            return
+        s = self.scripts[self.selected_idx]
+        from Memory.script import propose_hotkey, get_by_hotkey
+        proposed = s.hotkey or propose_hotkey(s.title) or s.title[:2]
+
+        def _on_hotkey(result: str | None) -> None:
+            if result is None:
+                return  # 取消
+            if result == "":
+                # 清除
+                from Memory.script import set_hotkey
+                set_hotkey(s.script_id, "")
+                self.notify(f"已清除快捷键：{s.title}", timeout=2)
+            else:
+                # 检查冲突
+                existing = get_by_hotkey(result)
+                if existing and existing.script_id != s.script_id:
+                    self.notify(
+                        f"快捷键 [{result}] 已被「{existing.title}」占用",
+                        severity="warning", timeout=3,
+                    )
+                    return
+                from Memory.script import set_hotkey
+                set_hotkey(s.script_id, result)
+                self.notify(f"已为「{s.title}」设置 [{result}]", timeout=2)
+            self._refresh_from_db()
+
+        self.app.push_screen(HotkeyModal(s.title, s.use_count, proposed), _on_hotkey)
+
+
+class ConfirmScreen(ModalScreen[bool]):
+    """简单确认弹窗，Y/Enter = True, N/ESC = False。"""
+
+    BINDINGS = [
+        Binding("escape", "dismiss(False)", "取消"),
+        Binding("n", "dismiss(False)", "取消"),
+    ]
+
+    DEFAULT_CSS = """
+    ConfirmScreen {
+        align: center middle;
+    }
+    #confirm-container {
+        width: 50;
+        height: auto;
+        border: thick $warning;
+        background: $surface;
+        padding: 1 2;
+    }
+    """
+
+    def __init__(self, message: str) -> None:
+        super().__init__()
+        self.message = message
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="confirm-container"):
+            yield Static(self.message)
+            with Horizontal():
+                yield Button("✅ 确认", id="cf-yes", variant="success")
+                yield Button("❌ 取消", id="cf-no")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        self.dismiss(event.button.id == "cf-yes")
+
+    def on_key(self, event) -> None:
+        if event.key == "y" or event.key == "enter":
+            self.dismiss(True)
+            event.stop()
+
+
+
+
 # ======================== 状态栏 ========================
 
 class StatusBar(Static):
@@ -650,6 +866,155 @@ class JitapApp(App):
                 self.code_folded = not self.code_folded
                 event.stop()
             return
+
+
+
+    async def _run_command(self, cmd: str) -> None:
+        """执行斜杠命令。形如 /list /find xxx /clear /help。"""
+        parts = cmd[1:].split(maxsplit=1)
+        name = parts[0].lower() if parts else ""
+        arg = parts[1].strip() if len(parts) > 1 else ""
+
+        try:
+            from Memory.script import (
+                clear as script_clear,
+                get_all,
+                get_favorites,
+                get_by_hotkey,
+            )
+            if name in ("help", "?", "h"):
+                self._show_command_help()
+            elif name in ("list", "ls", "l"):
+                await self._open_scripts_browser()
+            elif name == "recent":
+                scripts = get_all()
+                recents = sorted(
+                    [s for s in scripts if s.last_used_at],
+                    key=lambda s: s.last_used_at, reverse=True,
+                )[:10]
+                if not recents:
+                    self.notify("（暂无最近用过的脚本）", timeout=2)
+                else:
+                    lines = ["📅 最近用过的脚本："]
+                    for s in recents:
+                        hk = f" [{s.hotkey}]" if s.hotkey else ""
+                        lines.append(f"  {s.title}{hk}  ({s.last_used_at.split('T')[0]})")
+                    self.notify(chr(10).join(lines), timeout=5)
+            elif name in ("fav", "favorites", "f"):
+                favs = get_favorites()
+                if not favs:
+                    self.notify("（暂无收藏脚本，按 Ctrl+B 在浏览器里按 F 收藏）", timeout=3)
+                else:
+                    lines = ["⭐ 收藏的脚本："]
+                    for s in favs:
+                        hk = f" [{s.hotkey}]" if s.hotkey else ""
+                        lines.append(f"  {s.title}{hk}  (用了 {s.use_count} 次)")
+                    self.notify(chr(10).join(lines), timeout=5)
+            elif name == "stats":
+                scripts = get_all()
+                total = len(scripts)
+                with_hk = sum(1 for s in scripts if s.hotkey)
+                favs = sum(1 for s in scripts if s.favorited)
+                used = sum(s.use_count for s in scripts)
+                self.notify(
+                    f"📊 统计：{total} 个脚本 / {favs} 收藏 / {with_hk} 快捷键 / {used} 总使用次数",
+                    timeout=4,
+                )
+            elif name in ("clear", "c"):
+                self.query = ""
+            elif name == "find":
+                if not arg:
+                    self.notify("用法: /find <关键词>", severity="warning", timeout=2)
+                    return
+                if not self._agent_ready:
+                    self.notify("agent 还在加载，请稍候", severity="warning", timeout=2)
+                    return
+                results = self.agent.search_history(arg)
+                if not results:
+                    self.notify(f"没找到匹配「{arg}」的脚本", timeout=2)
+                else:
+                    lines = [f"🔍 搜索「{arg}」找到 {len(results)} 个："]
+                    for r in results[:8]:
+                        hk = f" [{r.hotkey}]" if r.hotkey else ""
+                        lines.append(f"  {r.title}{hk}")
+                    self.notify(chr(10).join(lines), timeout=5)
+            elif name == "run":
+                if not arg:
+                    self.notify("用法: /run <快捷键>", severity="warning", timeout=2)
+                    return
+                s = get_by_hotkey(arg)
+                if not s:
+                    self.notify(f"没有快捷键为 [{arg}] 的脚本", severity="warning", timeout=2)
+                    return
+                from Agent.main import ScriptResult
+                self.selected_script = ScriptResult(
+                    title=s.title, code=s.code, prompt=s.prompt,
+                    description=f"📊 用了 {s.use_count} 次",
+                    script_id=s.script_id, hotkey=s.hotkey,
+                    favorited=s.favorited, use_count=s.use_count,
+                )
+                self._render_code(self.selected_script)
+                self.phase = Phase.REVIEW
+            elif name == "seed":
+                # 手动重新 seed（用于测试）
+                from Memory.script import seed_if_empty, clear
+                from Memory.seed_scripts import SEED_SCRIPTS
+                clear()
+                n = seed_if_empty(SEED_SCRIPTS)
+                self.notify(f"已重新注入 {n} 个预制脚本", timeout=3)
+            else:
+                self.notify(
+                    f"未知命令: /{name}（输入 /help 查看）",
+                    severity="warning", timeout=2,
+                )
+        except Exception as e:
+            self.notify(f"命令执行失败: {e}", severity="error", timeout=3)
+
+    def _show_command_help(self) -> None:
+        lines = [
+            "📋 斜杠命令：",
+            "  /list       打开脚本浏览器（也可 Ctrl+B）",
+            "  /find <词>  在标题/描述中搜索",
+            "  /recent     最近用过的 10 个",
+            "  /favorites  收藏的脚本",
+            "  /stats      统计信息",
+            "  /run <键>   按快捷键直接执行",
+            "  /clear      清空输入框",
+            "  /seed       重新注入预制脚本（会先清空）",
+            "  /help       本帮助",
+        ]
+        self.notify(chr(10).join(lines), timeout=6)
+
+    async def _open_scripts_browser(self) -> None:
+        """打开脚本浏览器，选取后回到 REVIEW 阶段。"""
+        from TUI.main import ScriptsBrowserScreen
+        result: ScriptResult | None = None
+
+        def _on_result(r: ScriptResult | None) -> None:
+            nonlocal result
+            result = r
+
+        self.push_screen(ScriptsBrowserScreen(), _on_result)
+        # 等 modal 关闭：等 push_screen 的回调完成。
+        # 我们用轮询的方式，因为 push_screen 的回调是在主线程上调用。
+        # 简单做法：直接靠 _on_result 把 result 写出来。
+        # 这里没有 await，回调是同步的，但回调会在 modal 关闭后才触发。
+        # 等价于 yield 出去，让出主循环。
+        # Textual 的回调是同步执行（在主消息循环），所以这里不能简单 await。
+        # 改用 call_later 模式：注册一个 watcher
+        from textual import work
+        @work
+        async def _wait_and_act() -> None:
+            # 等待 modal 关闭
+            while not result and self.screen_stack and any(
+                isinstance(s, ScriptsBrowserScreen) for s in self.screen_stack
+            ):
+                await asyncio.sleep(0.05)
+            if result is not None:
+                self.selected_script = result
+                self._render_code(result)
+                self.phase = Phase.REVIEW
+        _wait_and_act()
 
     def _show_help(self) -> None:
         """显示快捷键 / hotkey 列表。"""

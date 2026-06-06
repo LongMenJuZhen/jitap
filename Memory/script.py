@@ -98,6 +98,25 @@ def get_all() -> list[Script]:
     return scripts
 
 
+def get_recent(limit: int = 10) -> list[Script]:
+    """返回最近用过的脚本（按 last_used_at 倒序）。"""
+    scripts = [s for s in get_all() if s.last_used_at]
+    scripts.sort(key=lambda s: s.last_used_at, reverse=True)
+    return scripts[:limit]
+
+
+def get_stats() -> dict:
+    """返回脚本库的统计信息。"""
+    scripts = get_all()
+    return {
+        "total": len(scripts),
+        "favorited": sum(1 for s in scripts if s.favorited),
+        "with_hotkey": sum(1 for s in scripts if s.hotkey),
+        "total_uses": sum(s.use_count for s in scripts),
+        "top_used": sorted(scripts, key=lambda s: s.use_count, reverse=True)[:5],
+    }
+
+
 def get_favorites() -> list[Script]:
     """返回所有收藏的脚本。"""
     return [s for s in get_all() if s.favorited]
