@@ -1,170 +1,127 @@
 """
-Settings 模块 — 全局配置管理。
+配置模块。
 
-路径由 platformdirs 管理（跨平台标准位置）：
-- 配置：user_config_dir（~/.config/jitap/）
-- 数据：user_data_dir（~/.local/share/jitap/）
-
-优先级（高 → 低）：
-1. 命令行 flag 覆盖（overrides 参数）
-2. 环境变量（如 JITAP_DATA_DIR）
-3. platformdirs 默认位置
+- 静态配置（toml + env var）通过 Dynaconf 直接访问
+- 派生路径（基于 platformdirs）放在 Paths 里
 """
 
 from __future__ import annotations
 
+import shutil
+import tomllib
+from dataclasses import dataclass
 from pathlib import Path
 
 from dynaconf import Dynaconf
 from platformdirs import user_config_dir, user_data_dir
 
 
-class Settings:
-    """Memory 模块的全局配置管理器。"""
+APP_NAME = "jitap"
+PACKAGE_CONFIG = Path(__file__).parent / "Config" / "config.toml"
 
-    APP_NAME = "jitap"
 
-    def __init__(self, overrides: dict | None = None):
-        self._overrides = overrides or {}
-        self._cfg = Dynaconf(
-            settings_files=[self.config_path],
-            merge_enabled=True,
-            env_prefix="JITAP",
-            lowercase_read=True,
-        )
-        self._cfg.update(self._normalize_keys(self._overrides))
-        self._ensure_config_exists()
+def _config_dir() -> Path:
+    """配置目录。env var JITAP_CONFIG_DIR > platformdirs。"""
+    import os
+    env = os.environ.get("JITAP_CONFIG_DIR")
+    if env:
+        return Path(env)
+    return Path(user_config_dir(APP_NAME))
 
-    def _normalize_keys(self, d: dict) -> dict:
-        """统一 key 格式：prefer_package → default.prefer_package。"""
-        result = {}
-        for key, value in d.items():
-            if "." in key:
-                result[key] = value
-            else:
-                result[f"default.{key}"] = value
-        return result
 
-    @property
-    def config_path(self) -> Path:
-        """配置文件路径（config.toml）。"""
-        return self.config_dir / "config.toml"
+def _config_path() -> Path:
+    return _config_dir() / "config.toml"
 
-    def _ensure_config_exists(self) -> None:
-        """如果 config.toml 不存在或缺少 minimax 配置，从包内默认配置补充。"""
-        default_config = Path(__file__).parent / "Config" / "config.toml"
-        if not default_config.exists():
-            return
 
-        if not self.config_path.exists():
-            # 完全不存在，直接复制
-            self.config_dir.mkdir(parents=True, exist_ok=True)
-            import shutil
-            shutil.copy2(default_config, self.config_path)
-        else:
-            # 存在但可能缺少 minimax 配置，检查并补充
-            import tomllib
-            try:
-                with open(self.config_path, "rb") as f:
-                    current = tomllib.load(f)
-                if "minimax" not in current.get("default", {}):
-                    # 缺少 minimax，追加到文件
-                    with open(self.config_path, "a", encoding="utf-8") as f:
-                        f.write("\n[default.minimax]\n")
-                        f.write("# MiniMax API 配置\n")
-                        f.write('api_key = ""\n')
-                        f.write('base_url = "https://api.minimax.com/anthropic/v1"\n')
-            except Exception:
-                pass
+def _ensure_config_exists() -> None:
+    """首次启动时把包内默认 config.toml 复制到 user_config_dir。
 
-    @property
-    def config_dir(self) -> Path:
-        """配置目录，fallback 到 platformdirs。"""
-        return Path(user_config_dir(self.APP_NAME))
+    如果已有配置文件但缺少 [default] 节（旧格式），自动备份后替换。
+    """
+    target = _config_path()
+    if not PACKAGE_CONFIG.exists():
+        return
+    if not target.exists():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(PACKAGE_CONFIG, target)
+        return
+    # 检测：配置存在但缺 [default.llm]
+    try:
+        data = tomllib.loads(target.read_text(encoding="utf-8"))
+        if "default" in data and "llm" in data.get("default", {}):
+            return  # 已有 [default.llm]，无需迁移
+        # 有 [default] 但缺 [default.llm]：从包配置追加 llm 节
+        if "default" in data:
+            pkg_data = tomllib.loads(PACKAGE_CONFIG.read_text(encoding="utf-8"))
+            llm_section = pkg_data.get("default", {}).get("llm")
+            if llm_section:
+                lines = ["", "[default.llm]"]
+                for k, v in llm_section.items():
+                    lines.append(f'{k} = "{v}"')
+                with open(target, "a", encoding="utf-8") as f:
+                    f.write("\n".join(lines) + "\n")
+                return
+    except Exception:
+        pass  # 解析失败，强制替换
+    backup = target.with_suffix(".toml.bak")
+    shutil.copy2(target, backup)
+    shutil.copy2(PACKAGE_CONFIG, target)
 
-    @property
-    def data_dir(self) -> Path:
-        """数据目录，fallback 到 platformdirs。"""
-        path = self._cfg("default.data_dir", default=None)
-        if path:
-            return Path(path)
-        # user_data_dir 默认会加 APP_NAME，所以直接用
-        return Path(user_data_dir(self.APP_NAME))
 
-    @property
-    def scripts_dir(self) -> Path:
-        """脚本存储目录（data_dir/Scripts）。"""
-        return self.data_dir / "Scripts"
+# ======================== 派生路径 ========================
 
-    @property
-    def lib_dir(self) -> Path:
-        """PyPI 包索引存储目录（data_dir/lib）。"""
-        return self.data_dir / "lib"
+@dataclass(frozen=True)
+class Paths:
+    """从 platformdirs / env var 派生的路径。"""
+    config_dir: Path
+    data_dir: Path
+    lib_dir: Path
 
-    def ensure_dirs(self) -> None:
-        """确保所有持久化目录存在。"""
+    def ensure(self) -> None:
         self.config_dir.mkdir(parents=True, exist_ok=True)
-        self.scripts_dir.mkdir(parents=True, exist_ok=True)
         self.lib_dir.mkdir(parents=True, exist_ok=True)
 
-    # ======================== 核心配置项 ========================
 
-    @property
-    def prefer_packages(self) -> set[str]:
-        """偏好库列表，供 LibMemory 索引。"""
-        pkgs = self._cfg("default.prefer_package", default=[])
-        return set(pkgs) if isinstance(pkgs, list) else set()
+def _data_dir() -> Path:
+    """数据目录。env var JITAP_DATA_DIR > platformdirs。"""
+    import os
+    env = os.environ.get("JITAP_DATA_DIR")
+    if env:
+        return Path(env)
+    return Path(user_data_dir(APP_NAME))
 
-    @prefer_packages.setter
-    def prefer_packages(self, pkgs: list[str]) -> None:
-        self._cfg["default.prefer_package"] = pkgs
 
-    @property
-    def embed_model(self) -> str:
-        """Ollama 嵌入模型名。"""
-        return self._cfg("default.embed_model", default="nomic-embed-text-v2-moe")
+def get_paths() -> Paths:
+    return Paths(
+        config_dir=_config_dir(),
+        data_dir=_data_dir(),
+        lib_dir=_data_dir() / "lib",
+    )
 
-    @property
-    def ui_language(self) -> str:
-        """TUI 显示语言。"""
-        return self._cfg("default.ui_language", default="zh")
 
-    @property
-    def prompt_to_inject(self) -> str | None:
-        """需要注入 prompt 的用户指令文件路径。"""
-        return self._cfg("default.prompt_to_inject", default=None)
+# ======================== Dynaconf 单例 ========================
 
-    # ======================== MiniMax API 配置 ========================
+_cfg: Dynaconf | None = None
 
-    @property
-    def minimax_api_key(self) -> str:
-        """MiniMax API 密钥。"""
-        return self._cfg("default.minimax.api_key", default="")
 
-    @property
-    def minimax_base_url(self) -> str:
-        """MiniMax API Base URL。"""
-        return self._cfg(
-            "default.minimax.base_url",
-            default="https://api.minimax.com/anthropic/v1",
+def get_config() -> Dynaconf:
+    """获取 Dynaconf 单例。直接 `cfg.embed_model`、`cfg.llm.api_key` 访问。"""
+    global _cfg
+    if _cfg is None:
+        _ensure_config_exists()
+        _cfg = Dynaconf(
+            environments=True,
+            default_environment="default",
+            settings_files=[str(_config_path())],
+            env_prefix="JITAP",
+            envvar_prefix="JITAP",
+            lowercase_read=True,
+            merge_enabled=True,
         )
-
-    # ======================== 底层访问 ========================
-
-    def __call__(self, key: str, default=None):
-        return self._cfg(key, default=default)
-
-    def __getitem__(self, key: str):
-        return self._cfg(key)
+    return _cfg
 
 
-# 全局单例
-_settings_instance: Settings | None = None
-
-
-def get_settings(overrides: dict | None = None) -> Settings:
-    """获取 Settings 单例。首次调用时可传入 overrides 覆盖配置。"""
-    global _settings_instance
-    if _settings_instance is None:
-        _settings_instance = Settings(overrides=overrides)
-    return _settings_instance
+# 向后兼容：旧代码 `get_settings()` 仍可用
+def get_settings():
+    """已废弃。请改用 `get_config()` 拿 Dynaconf + `get_paths()` 拿路径。"""
+    return get_config()

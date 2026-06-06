@@ -1,10 +1,15 @@
+# jitap 配置
 [default]
+embed_model = "nomic-embed-text"
 prefer_package = ["pypdf"]
 ui_language = "zh"
 prompt_to_inject = "Memory/Config/user_instruction.md"
-embed_model = "nomic-embed-text-v2-moe"
 
-[default.minimax]
-# MiniMax API 配置，请填入你的 API Key
+# LLM 提供方（任何兼容 Anthropic Messages API 的服务）
+# 例子：
+#   MiniMax:  base_url = "https://api.minimax.com/anthropic/v1"
+#   Anthropic: base_url = "https://api.anthropic.com"
+[default.llm]
 api_key = "sk-cp-k5Y15XSW2W4kd0aX7FTUEs03XW66v1Hon8yzqj-t18C6DvxYk0pQHdIKIqm3l7uXdpipFUc6p-ZrDhGEuwmkWpm7_8sdw8OZZge7AWDxYzo9DrkDb2d7-AY"
 base_url = "https://api.minimax.com/anthropic/v1"
+model = "MiniMax-M3"

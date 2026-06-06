@@ -14,7 +14,14 @@ dependencies = [
     "langchain-chroma>=1.1.0",
     "langchain-docling>=2.0.0",
     "langchain-ollama>=1.1.0",
+    "playwright>=1.60.0",
     "rich>=15.0.0",
     "textual>=8.2.7",
     "textual-dev>=1.8.0",
+    "weasyprint>=69.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0.3",
 ]

@@ -2,7 +2,7 @@
 VectorStore 模块 — 共享的 Chroma 向量库管理器。
 
 同一个目录下可以开多个 collection（相当于 SQLite 多个表）。
-LibMemory 用 'package_index'，ScriptVDB 用 'script_index'。
+LibMemory 用 'package_index'，Memory.script 用 'script_index'。
 """
 
 from __future__ import annotations
@@ -21,14 +21,13 @@ class VectorStore:
         persist_dir: Path | None = None,
         model: str | None = None,
     ):
-        from Memory.settings import get_settings
-        settings = get_settings()
+        from Memory.settings import get_config, get_paths
 
-        self.persist_dir: Path = persist_dir or settings.lib_dir
+        self.persist_dir: Path = persist_dir or get_paths().lib_dir
         self.persist_dir.mkdir(parents=True, exist_ok=True)
 
         self.embed_model = OllamaEmbeddings(
-            model=model or settings.embed_model
+            model=model or get_config().embed_model
         )
 
     def get_collection(self, name: str) -> Chroma:

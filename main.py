@@ -7,11 +7,22 @@ jitap 主入口。
 
 from __future__ import annotations
 
+import sys
+
 from TUI.main import JitapApp
 
 
 def main() -> None:
     """启动 jitap TUI。"""
+    # 启动前检查 ollama（不阻塞，没装好也能进 TUI 看状态条）
+    from utils import check_ollama
+    ok, msg = check_ollama()
+    if not ok:
+        print(f"[!] {msg}", file=sys.stderr)
+        print("[!] 进入 TUI 后仍可在状态条查看。按 Ctrl+C 退出。", file=sys.stderr)
+        import time
+        time.sleep(2)
+
     app = JitapApp()
     app.run()
 

@@ -1,330 +1,214 @@
 """
-ScriptHistory 模块 — 脚本历史的持久化管理。
+脚本历史管理。
 
-设计：
-- 每个脚本存一个 .py 文件在 {data_dir}/Scripts/ 下
-- 元数据以 docstring 形式写在文件开头
-- 脚本与用户 prompt 一一对应
-- 重名处理：标题冲突 → 加日期 → 加数字后缀
-- 检索：语义相似度（向量库）+ 使用次数（log 加权）
+设计：Chroma 向量库是**唯一真相**。所有脚本数据
+（title / code / prompt / use_count / created_at）都存在 Chroma 的
+metadata + page_content 里，Chroma 自己管持久化（lib_dir）。
+
+API 是纯函数式：每个函数内部自己拿 collection，不用类。
 """
 
 from __future__ import annotations
 
-import hashlib
+import logging
 import math
-import re
-import sys
 import uuid
 from dataclasses import dataclass
 from datetime import datetime
-from pathlib import Path
 
+from langchain_core.documents import Document
+from Memory.vector_store import get_vector_store
 
-# ======================== 排序权重 ========================
-# 最终得分 = 语义相似度 × SIMILARITY_WEIGHT + log(使用次数+1) × USE_COUNT_WEIGHT
+logger = logging.getLogger(__name__)
+
 SIMILARITY_WEIGHT = 0.7
 USE_COUNT_WEIGHT = 0.3
+_SCRIPT_INDEX = "script_index"
 
 
-@dataclass
+@dataclass(frozen=True)
 class Script:
-    """单个脚本对象，元数据存在文件开头注释里。"""
+    """脚本快照——从 Chroma 读出来的值对象。"""
+    script_id: str
     title: str
     code: str
     prompt: str = ""
     use_count: int = 0
-    python_version: str = ""
     created_at: str = ""
-    file_path: Path = Path("")
-
-    def to_docstring(self) -> str:
-        """生成脚本开头的元数据 docstring（用于写入文件）。"""
-        meta = (
-            f'"""\n'
-            f'# jitap-script: {self.title}\n'
-            f'# prompt: {self.prompt}\n'
-            f'# use_count: {self.use_count}\n'
-            f'# python_version: {self.python_version}\n'
-            f'# created_at: {self.created_at or datetime.now().isoformat()}\n'
-            f'"""\n\n'
-        )
-        return meta + self.code
-
-    @classmethod
-    def from_file(cls, path: Path) -> "Script | None":
-        """从 .py 文件解析出 Script 对象。"""
-        try:
-            text = path.read_text(encoding="utf-8")
-        except UnicodeDecodeError:
-            try:
-                text = path.read_text(encoding="gbk")
-            except Exception:
-                return None
-
-        meta = {}
-        code_lines = []
-        in_docstring = False
-
-        for line in text.splitlines():
-            stripped = line.strip()
-            if stripped.startswith('"""') and not in_docstring:
-                in_docstring = True
-                if stripped.count('"""') >= 2 and stripped.endswith('"""') and len(stripped) > 6:
-                    inner = stripped[3:-3].strip()
-                    in_docstring = False
-                    for l in inner.splitlines():
-                        l = l.strip()
-                        if l.startswith("#"):
-                            parts = l[1:].split(":", 1)
-                            if len(parts) == 2:
-                                meta[parts[0].strip()] = parts[1].strip()
-                    continue
-            if in_docstring and stripped.startswith("# "):
-                parts = stripped[2:].split(":", 1)
-                if len(parts) == 2:
-                    meta[parts[0].strip()] = parts[1].strip()
-                continue
-            if in_docstring and stripped.startswith('"""'):
-                in_docstring = False
-                continue
-            code_lines.append(line)
-
-        title = meta.get("jitap-script", path.stem)
-        return cls(
-            title=title,
-            code="\n".join(code_lines),
-            prompt=meta.get("prompt", ""),
-            use_count=int(meta.get("use_count", 0)),
-            python_version=meta.get("python_version", ""),
-            created_at=meta.get("created_at", ""),
-            file_path=path,
-        )
 
 
-class ScriptHistory:
-    """脚本执行历史的持久化管理。"""
+def _collection():
+    """获取脚本 collection。"""
+    return get_vector_store().get_collection(_SCRIPT_INDEX)
 
-    def __init__(self, scripts_dir: Path | None = None, vdb=None):
-        from Memory.settings import get_settings
-        settings = get_settings()
 
-        self.scripts_dir: Path = scripts_dir or settings.scripts_dir
-        self.scripts_dir.mkdir(parents=True, exist_ok=True)
+def _record_to_script(record: dict) -> Script:
+    """Chroma 记录 → Script 值对象。"""
+    meta = record["metadata"]
+    return Script(
+        script_id=record["id"],
+        title=meta.get("title", record["id"]),
+        code=meta.get("code", ""),
+        prompt=meta.get("prompt", ""),
+        use_count=int(meta.get("use_count", 0)),
+        created_at=meta.get("created_at", ""),
+    )
 
-        self._cache: dict[str, Script] = {}           # filename -> Script
-        self._title_index: dict[str, list[str]] = {}  # title -> [filenames]
-        self._loaded = False
 
-        # 向量库：语义检索用。允许外部传入以共享同一实例
-        if vdb is not None:
-            self._vdb = vdb
-        else:
-            from Memory.lib import ScriptVDB
-            self._vdb = ScriptVDB()
+def _index_text(script: Script) -> str:
+    """检索用的拼接文本（不含 code，避免重复 + 节约 token）。"""
+    return f"{script.title}\n{script.prompt}"
 
-    # ======================== 内部 ========================
 
-    def _ensure_loaded(self) -> None:
-        if self._loaded:
-            return
-        self._cache.clear()
-        self._title_index.clear()
-        for f in self.scripts_dir.glob("*.py"):
-            script = Script.from_file(f)
-            if script is None:
-                continue
-            self._cache[f.name] = script
-            self._title_index.setdefault(script.title, []).append(f.name)
-        self._loaded = True
+# ======================== 读 ========================
 
-    def _make_filename(self, title: str) -> str:
-        """生成不重复的文件名。重名 → 加日期 → 加数字后缀。"""
-        base = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", title)[:50]
-        candidates = list(self._title_index.keys())
-        filename = base + ".py"
-
-        if not (self.scripts_dir / filename).exists() and filename not in self._cache:
-            return filename
-
-        # 加日期
-        date_str = datetime.now().strftime("%Y%m%d")
-        filename = f"{base}_{date_str}.py"
-        if not (self.scripts_dir / filename).exists() and filename not in self._cache:
-            return filename
-
-        # 加数字后缀
-        for i in range(1, 1000):
-            filename = f"{base}_{date_str}_{i}.py"
-            if not (self.scripts_dir / filename).exists() and filename not in self._cache:
-                return filename
-
-        # 兜底：加 UUID 片段
-        return f"{base}_{uuid.uuid4().hex[:6]}.py"
-
-    def _get_python_version(self) -> str:
-        """获取当前 Python 版本要求字符串。"""
-        return f">={sys.version_info.major}.{sys.version_info.minor}"
-
-    # ======================== 公开 API ========================
-
-    def get_related_history(self, user_query: str) -> list[Script]:
-        """
-        根据用户 prompt 检索相关历史脚本。
-
-        排序策略：
-        - 无查询：按使用次数倒序
-        - 有查询：语义相似度 × 0.7 + log(使用次数+1) × 0.3
-        """
-        self._ensure_loaded()
-
-        if not user_query.strip():
-            return sorted(self._cache.values(), key=lambda s: s.use_count, reverse=True)
-
-        # 1. 语义检索：取候选集（多取一些）
-        try:
-            sim_results = self._vdb.search(user_query, top_k=max(20, len(self._cache)))
-        except Exception as e:
-            print(f"[!] 向量检索失败，fallback 到关键词匹配: {e}")
-            return self._keyword_search(user_query)
-
-        if not sim_results:
-            return self._keyword_search(user_query)
-
-        # 2. 把距离转换成相似度（距离越小越相似，转换到 0~1）
-        # Chroma 距离是 L2，越接近 0 越相似。用 1/(1+dist) 归一化
-        sim_scores = {
-            sid: 1.0 / (1.0 + dist)
-            for sid, dist in sim_results
-        }
-
-        # 3. 混合得分
-        scored = []
-        for filename, script in self._cache.items():
-            sim = sim_scores.get(filename, 0.0)
-            use_score = math.log(script.use_count + 1)
-            final = sim * SIMILARITY_WEIGHT + use_score * USE_COUNT_WEIGHT
-            if final > 0:
-                scored.append((final, script))
-
-        scored.sort(key=lambda x: x[0], reverse=True)
-        return [s for _, s in scored]
-
-    def _keyword_search(self, user_query: str) -> list[Script]:
-        """关键词匹配 fallback。"""
-        keywords = set(user_query.lower().split())
-        scored = []
-        for script in self._cache.values():
-            text = f"{script.title} {script.prompt} {script.code}".lower()
-            score = sum(1 for kw in keywords if kw in text)
-            if score > 0:
-                scored.append((score, script))
-        scored.sort(key=lambda x: x[0], reverse=True)
-        return [s for _, s in scored]
-
-    def _index_to_vdb(self, script: Script) -> None:
-        """把脚本内容（标题+prompt+代码）写入向量库。"""
-        text = f"{script.title}\n{script.prompt}\n{script.code}"
-        self._vdb.upsert(
-            script_id=script.file_path.name,
-            text=text,
-            metadata={
-                "script_id": script.file_path.name,
-                "title": script.title,
-                "use_count": script.use_count,
-            },
-        )
-
-    def save_script(self, title: str, code: str, prompt: str = "") -> Script:
-        """保存一个新脚本，返回 Script 对象。同时写入向量库。"""
-        self._ensure_loaded()
-
-        script = Script(
-            title=title,
-            code=code,
-            prompt=prompt,
-            use_count=0,
-            python_version=self._get_python_version(),
-            created_at=datetime.now().isoformat(),
-        )
-
-        filename = self._make_filename(title)
-        file_path = self.scripts_dir / filename
-        file_path.write_text(script.to_docstring(), encoding="utf-8")
-
-        script.file_path = file_path
-        self._cache[filename] = script
-        self._title_index.setdefault(title, []).append(filename)
-
-        # 同步到向量库
-        try:
-            self._index_to_vdb(script)
-        except Exception as e:
-            print(f"[!] 写入向量库失败: {e}")
-
-        return script
-
-    def increment_use(self, file_path: Path | str) -> None:
-        """将指定脚本的使用次数 +1，并更新文件头和向量库。"""
-        self._ensure_loaded()
-        path = Path(file_path)
-        if not path.exists():
-            return
-
-        key = path.name
-        if key not in self._cache:
-            script = Script.from_file(path)
-            if script is None:
-                return
-            self._cache[key] = script
-            self._title_index.setdefault(script.title, []).append(key)
-
-        script = self._cache[key]
-        script.use_count += 1
-        file_path = Path(script.file_path)
-        file_path.write_text(script.to_docstring(), encoding="utf-8")
-
-        # 同步到向量库（use_count 变化）
-        try:
-            self._index_to_vdb(script)
-        except Exception as e:
-            print(f"[!] 更新向量库失败: {e}")
-
-    def get_all(self) -> list[Script]:
-        """返回所有脚本，按使用次数倒序。"""
-        self._ensure_loaded()
-        return sorted(self._cache.values(), key=lambda s: s.use_count, reverse=True)
-
-    def remove_script(self, file_path: Path | str) -> bool:
-        """删除指定脚本文件，同时删除向量库中的索引。"""
-        self._ensure_loaded()
-        path = Path(file_path)
-        if not path.exists():
-            return False
-
-        key = path.name
-        script = self._cache.pop(key, None)
-        if script:
-            titles = self._title_index.get(script.title, [])
-            if key in titles:
-                titles.remove(key)
-
-        path.unlink(missing_ok=True)
-
-        # 同步删除向量库
-        try:
-            self._vdb.delete(key)
-        except Exception as e:
-            print(f"[!] 删除向量库索引失败: {e}")
-
-        return True
-
-    def find_by_prompt(self, prompt: str) -> Script | None:
-        """精确匹配 prompt（哈希比较），返回唯一脚本。"""
-        self._ensure_loaded()
-        prompt_hash = hashlib.sha256(prompt.encode()).hexdigest()[:16]
-        for script in self._cache.values():
-            ph = hashlib.sha256(script.prompt.encode()).hexdigest()[:16]
-            if ph == prompt_hash:
-                return script
+def get(script_id: str) -> Script | None:
+    """按 id 获取单条脚本。"""
+    vdb = _collection()
+    result = vdb.get(ids=[script_id], include=["documents", "metadatas"])
+    if not result["ids"]:
         return None
+    return _record_to_script({
+        "id": script_id,
+        "text": result["documents"][0],
+        "metadata": result["metadatas"][0] or {},
+    })
+
+
+def get_all() -> list[Script]:
+    """返回所有脚本，按 use_count 倒序。"""
+    vdb = _collection()
+    result = vdb.get(include=["documents", "metadatas"])
+    scripts = [
+        _record_to_script({"id": sid, "text": doc, "metadata": meta or {}})
+        for sid, doc, meta in zip(
+            result["ids"], result["documents"], result["metadatas"]
+        )
+    ]
+    scripts.sort(key=lambda s: s.use_count, reverse=True)
+    return scripts
+
+
+def get_related(query: str) -> list[Script]:
+    """
+    根据用户 prompt 检索相关脚本。
+
+    排序策略：
+    - 空查询：按 use_count 倒序
+    - 有查询：语义相似度 × 0.7 + log(使用次数+1) × 0.3
+    """
+    if not query.strip():
+        return get_all()
+
+    vdb = _collection()
+    try:
+        results = vdb.similarity_search_with_score(query, k=20)
+    except Exception as e:
+        logger.warning("向量检索失败: %s", e)
+        return get_all()
+
+    if not results:
+        return get_all()
+
+    # 距离 → 相似度（1/(1+dist) 归一化到 0~1）
+    sims = {
+        doc.metadata.get("script_id", ""): 1.0 / (1.0 + float(score))
+        for doc, score in results
+    }
+
+    scored: list[tuple[float, Script]] = []
+    for script in get_all():
+        sim = sims.get(script.script_id, 0.0)
+        final = sim * SIMILARITY_WEIGHT + math.log(script.use_count + 1) * USE_COUNT_WEIGHT
+        if final > 0:
+            scored.append((final, script))
+
+    scored.sort(key=lambda x: x[0], reverse=True)
+    return [s for _, s in scored]
+
+
+# ======================== 写 ========================
+
+def save(title: str, code: str, prompt: str = "") -> Script:
+    """保存一个新脚本，返回 Script 对象。"""
+    script = Script(
+        script_id=uuid.uuid4().hex,
+        title=title,
+        code=code,
+        prompt=prompt,
+        created_at=datetime.now().isoformat(),
+    )
+    vdb = _collection()
+    try:
+        vdb.delete(ids=[script.script_id])
+    except Exception:
+        pass
+    vdb.add_documents(
+        [Document(page_content=_index_text(script), metadata={
+            "script_id": script.script_id,
+            "title": script.title,
+            "code": script.code,
+            "prompt": script.prompt,
+            "use_count": script.use_count,
+            "created_at": script.created_at,
+        })],
+        ids=[script.script_id],
+    )
+    return script
+
+
+def remove(script_id: str) -> bool:
+    """删除指定脚本。"""
+    try:
+        _collection().delete(ids=[script_id])
+        return True
+    except Exception as e:
+        logger.warning("删除失败: %s", e)
+        return False
+
+
+def clear() -> None:
+    """清空所有脚本索引（测试/重置用）。"""
+    vdb = _collection()
+    all_ids = vdb.get()["ids"]
+    if all_ids:
+        vdb.delete(ids=all_ids)
+
+
+# ======================== 改 metadata（不重嵌入） ========================
+
+def _patch_metadata(script_id: str, patch: dict) -> bool:
+    """Chroma 没有原生 patch，实现是 get → 改 → upsert 同文本。"""
+    vdb = _collection()
+    existing = vdb.get(ids=[script_id], include=["documents", "metadatas"])
+    if not existing["ids"]:
+        return False
+    doc = existing["documents"][0]
+    meta = existing["metadatas"][0] or {}
+    meta.update(patch)
+    vdb.delete(ids=[script_id])
+    vdb.add_documents(
+        [Document(page_content=doc, metadata=meta)],
+        ids=[script_id],
+    )
+    return True
+
+
+def increment_use(script_id: str) -> None:
+    """将指定脚本的 use_count +1。只改 metadata，不重嵌入。"""
+    s = get(script_id)
+    if s is None:
+        return
+    try:
+        _patch_metadata(script_id, {"use_count": s.use_count + 1})
+    except Exception as e:
+        logger.warning("更新 use_count 失败: %s", e)
+
+
+def update_code(script_id: str, new_code: str) -> bool:
+    """更新脚本代码（用户编辑后回写）。"""
+    try:
+        return _patch_metadata(script_id, {"code": new_code})
+    except Exception as e:
+        logger.warning("更新代码失败: %s", e)
+        return False

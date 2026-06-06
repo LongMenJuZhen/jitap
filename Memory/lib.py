@@ -2,7 +2,7 @@
 LibMemory 模块 — PyPI 包 README 的向量记忆库。
 
 用 Chroma + OllamaEmbeddings 做语义检索。
-LibMemory 和 ScriptVDB 共享同一个 VectorStore（同一目录不同 collection）。
+LibMemory 和 Memory.script 共享同一个 VectorStore（同一目录不同 collection）。
 """
 
 from __future__ import annotations
@@ -159,48 +159,3 @@ class LibMemory:
         """带相似度分数的语义检索。"""
         return self.vdb.similarity_search_with_score(query, k=top_k)
 
-
-# ======================== ScriptVDB ========================
-
-class ScriptVDB:
-    """
-    脚本历史的向量索引。
-
-    使用 VectorStore 中的 'script_index' collection，
-    配合 ScriptHistory 做"语义相似度 + 使用次数"的混合排序。
-    """
-
-    def __init__(self, store: VectorStore | None = None):
-        self._store = store or get_vector_store()
-        self.vdb = self._store.get_collection("script_index")
-
-    def upsert(self, script_id: str, text: str, metadata: dict) -> None:
-        """插入或更新一条脚本索引。"""
-        # 删除旧记录（如果存在），防止 chroma id 冲突
-        existing = self.vdb.get(ids=[script_id])
-        if existing["ids"]:
-            self.vdb.delete(ids=[script_id])
-
-        doc = Document(page_content=text, metadata=metadata)
-        self.vdb.add_documents([doc], ids=[script_id])
-
-    def delete(self, script_id: str) -> None:
-        """删除一条索引。"""
-        self.vdb.delete(ids=[script_id])
-
-    def search(self, query: str, top_k: int = 10) -> list[tuple[str, float]]:
-        """
-        语义检索脚本，返回 (script_id, score) 列表。
-        score 越低越相似（Chroma 距离）。
-        """
-        results = self.vdb.similarity_search_with_score(query, k=top_k)
-        return [
-            (doc.metadata.get("script_id", ""), float(score))
-            for doc, score in results
-        ]
-
-    def clear(self) -> None:
-        """清空所有索引。"""
-        all_ids = self.vdb.get()["ids"]
-        if all_ids:
-            self.vdb.delete(ids=all_ids)

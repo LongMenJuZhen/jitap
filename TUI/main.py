@@ -38,6 +38,29 @@ from textual.widgets import Button, Input, Label, ListItem, ListView, Static
 from Agent.main import Agent, ScriptResult
 
 
+def _summarize_output(stdout: str, stderr: str, returncode: int) -> str:
+    """把执行结果总结成 1-2 句话。"""
+    parts = []
+    if returncode == 0:
+        last = [l for l in (stdout or "").strip().splitlines() if l.strip()]
+        if last:
+            parts.append(f"✅ 成功。最后输出：「{last[-1][:120]}」")
+        else:
+            parts.append("✅ 成功（无输出）")
+    else:
+        err = [l for l in (stderr or "").strip().splitlines() if l.strip()]
+        if err:
+            parts.append(f"❌ 失败（exit {returncode}）。错误：「{err[-1][:120]}」")
+        else:
+            parts.append(f"❌ 失败（exit {returncode}）")
+    blob = (stdout or "") + (stderr or "")
+    if "DeprecationWarning" in blob or "FutureWarning" in blob:
+        parts.append("⚠️  有 deprecation warning")
+    if "Traceback" in blob:
+        parts.append("🐛 检测到 Python traceback")
+    return "\n".join(parts)
+
+
 class Phase(Enum):
     """TUI 的三个阶段。"""
     INPUT = auto()    # 输入指令
