@@ -84,16 +84,19 @@ def get(script_id: str) -> Script | None:
     })
 
 
-def get_all() -> list[Script]:
-    """返回所有脚本，按 use_count 倒序。"""
+def get_all(include_marker: bool = False) -> list[Script]:
+    """返回所有脚本，按 (favorited, use_count) 倒序。
+
+    Args:
+        include_marker: 是否包含 seed marker（默认 False，浏览器/候选不应出现）
+    """
     vdb = _collection()
     result = vdb.get(include=["documents", "metadatas"])
-    scripts = [
-        _record_to_script({"id": sid, "text": doc, "metadata": meta or {}})
-        for sid, doc, meta in zip(
-            result["ids"], result["documents"], result["metadatas"]
-        )
-    ]
+    scripts = []
+    for sid, doc, meta in zip(result["ids"], result["documents"], result["metadatas"]):
+        if not include_marker and sid == _SEEDED_FLAG:
+            continue
+        scripts.append(_record_to_script({"id": sid, "text": doc, "metadata": meta or {}}))
     scripts.sort(key=lambda s: (s.favorited, s.use_count), reverse=True)
     return scripts
 
