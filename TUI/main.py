@@ -32,10 +32,8 @@ from rich.panel import Panel
 from rich.syntax import Syntax
 
 from textual.app import App, ComposeResult
-from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.reactive import reactive
-from textual.screen import ModalScreen
 from textual.widgets import Button, Input, Label, ListItem, ListView, Static
 
 from Agent.main import Agent, ScriptResult
