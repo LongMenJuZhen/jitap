@@ -640,6 +640,33 @@ class JitapApp(App):
                 self.phase = Phase.REVIEW
                 # 用户输入 /run 明确要跳过审阅，直接执行
                 asyncio.create_task(self._action_run())
+            elif name in ("diag", "diagnose", "check"):
+                # 跨多项检查
+                from Memory.settings import get_config, get_paths
+                cfg = get_config()
+                paths = get_paths()
+                lines = []
+                lines.append(f"📊 健康检查：")
+                # ollama
+                from utils import is_ollama_running, is_ollama_installed
+                ok = is_ollama_running()
+                lines.append(f"  ollama:    {'✓ 运行中' if ok else ('✗ 未运行' + (' (未安装)' if not is_ollama_installed() else ''))}")
+                # 数据目录
+                lines.append(f"  数据目录:  {paths.data_dir}  {'✓' if paths.data_dir.exists() else '✗'}")
+                lines.append(f"  配置目录:  {paths.config_dir}  {'✓' if paths.config_dir.exists() else '✗'}")
+                # LLM
+                api_key = getattr(cfg.llm, "api_key", "")
+                base_url = getattr(cfg.llm, "base_url", "")
+                model = getattr(cfg.llm, "model", "")
+                lines.append(f"  LLM:       {model} @ {base_url[:30]}{'…' if len(base_url) > 30 else ''}")
+                lines.append(f"  api_key:   {'✓ 已配置' if api_key else '✗ 缺失'}")
+                # agent
+                lines.append(f"  agent:     {'✓ 就绪' if self._agent_ready else '⏳ 还在加载'}")
+                # 脚本库
+                from Memory.script import get_stats
+                stats = get_stats()
+                lines.append(f"  脚本库:  {stats['total']} 个 ({stats['favorited']} 收藏, {stats['with_hotkey']} 快捷键)")
+                self.notify(chr(10).join(lines), timeout=8)
             elif name in ("version", "v"):
                 self.notify("📦 jitap 0.1.0  (TUI 脚本生成与沙盒)", timeout=3)
             elif name in ("about", "info"):
