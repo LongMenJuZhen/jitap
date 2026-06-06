@@ -640,7 +640,7 @@ class JitapApp(App):
             self._safe_update_status(agent="✓ agent")
         except Exception as e:
             self._agent_error = str(e)
-            self._safe_update_status(agent=f"✗ agent: {e[:20]}")
+            self._safe_update_status(agent=f"✗ agent: {str(e)[:20]}")
 
     def _check_ollama_bg(self) -> None:
         try:
@@ -961,12 +961,94 @@ class JitapApp(App):
                 self._render_code(self.selected_script)
                 self.phase = Phase.REVIEW
             elif name == "seed":
-                # 手动重新 seed（用于测试）
                 from Memory.script import seed_if_empty, clear
                 from Memory.seed_scripts import SEED_SCRIPTS
                 clear()
                 n = seed_if_empty(SEED_SCRIPTS)
                 self.notify(f"已重新注入 {n} 个预制脚本", timeout=3)
+            elif name in ("export", "save"):
+                # 导出所有脚本到 JSON
+                from Memory.script import get_all
+                from Memory.settings import get_paths
+                scripts = get_all()
+                if not scripts:
+                    self.notify("（脚本库为空，无可导出）", timeout=2)
+                    return
+                import json
+                out = get_paths().data_dir / "scripts_export.json"
+                data = [
+                    {
+                        "title": s.title,
+                        "code": s.code,
+                        "prompt": s.prompt,
+                        "use_count": s.use_count,
+                        "hotkey": s.hotkey,
+                        "favorited": s.favorited,
+                        "last_used_at": s.last_used_at,
+                    }
+                    for s in scripts
+                ]
+                try:
+                    out.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
+                    self.notify(f"已导出 {len(scripts)} 个脚本到 {out}", timeout=4)
+                except Exception as e:
+                    self.notify(f"导出失败: {e}", severity="error", timeout=3)
+            elif name in ("import", "load"):
+                from Memory.script import save, set_hotkey, toggle_favorite
+                from Memory.settings import get_paths
+                src = arg or str(get_paths().data_dir / "scripts_export.json")
+                from pathlib import Path
+                p = Path(src)
+                if not p.exists():
+                    self.notify(f"找不到文件: {src}", severity="warning", timeout=3)
+                    return
+                import json
+                try:
+                    data = json.loads(p.read_text(encoding="utf-8"))
+                    n = 0
+                    for item in data:
+                        s = save(item.get("title", "未命名"), item.get("code", ""), item.get("prompt", ""))
+                        if item.get("hotkey"):
+                            set_hotkey(s.script_id, item["hotkey"])
+                        if item.get("favorited"):
+                            toggle_favorite(s.script_id)
+                        n += 1
+                    self.notify(f"已从 {src} 导入 {n} 个脚本", timeout=4)
+                except Exception as e:
+                    self.notify(f"导入失败: {e}", severity="error", timeout=3)
+            elif name == "history":
+                # 读最近的执行日志
+                from Memory.settings import get_paths
+                log_path = get_paths().data_dir / "exec.log"
+                if not log_path.exists():
+                    self.notify("（执行日志为空）", timeout=2)
+                    return
+                lines = log_path.read_text(encoding="utf-8").splitlines()
+                # 只看最近几条
+                head = lines[-30:] if len(lines) > 30 else lines
+                self.notify(chr(10).join(head), timeout=6)
+            elif name == "rename":
+                if not self.selected_script:
+                    self.notify("请先选个脚本（从候选或 Ctrl+B）", severity="warning", timeout=3)
+                    return
+                if not arg:
+                    self.notify("用法: /rename <新标题>", severity="warning", timeout=2)
+                    return
+                try:
+                    from Memory.script import get, _patch_metadata
+                    s = get(self.selected_script.script_id)
+                    if s is None:
+                        self.notify("脚本不在历史中", severity="warning", timeout=2)
+                        return
+                    if _patch_metadata(s.script_id, {"title": arg}):
+                        # 同步选中脚本
+                        self.selected_script.title = arg
+                        self._render_code(self.selected_script)
+                        self.notify(f"已重命名为：{arg}", timeout=2)
+                    else:
+                        self.notify("重命名失败", severity="error", timeout=2)
+                except Exception as e:
+                    self.notify(f"重命名失败: {e}", severity="error", timeout=3)
             else:
                 self.notify(
                     f"未知命令: /{name}（输入 /help 查看）",
