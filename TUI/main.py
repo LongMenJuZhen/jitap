@@ -586,22 +586,41 @@ class JitapApp(App):
                 )
             elif name in ("clear", "c"):
                 self.query = ""
-            elif name == "find":
+            elif name in ("find", "search"):
+                # /find [-c] <关键词>：-c 表示搜代码
                 if not arg:
-                    self.notify("用法: /find <关键词>", severity="warning", timeout=2)
+                    self.notify("用法: /find [-c] <关键词>", severity="warning", timeout=2)
                     return
-                if not self._agent_ready:
-                    self.notify("agent 还在加载，请稍候", severity="warning", timeout=2)
-                    return
-                results = self.agent.search_history(arg)
-                if not results:
-                    self.notify(f"没找到匹配「{arg}」的脚本", timeout=2)
+                parts = arg.split(maxsplit=1)
+                search_code = False
+                kw = arg
+                if parts[0] == "-c" and len(parts) > 1:
+                    search_code = True
+                    kw = parts[1]
+                if search_code:
+                    from Memory.script import get_all
+                    found = [s for s in get_all() if kw.lower() in s.code.lower()]
+                    if not found:
+                        self.notify(f"代码里没有「{kw}」", timeout=2)
+                    else:
+                        lines = [f"🔎 代码里含「{kw}」的 {len(found)} 个："]
+                        for s in found[:8]:
+                            hk = f" [{s.hotkey}]" if s.hotkey else ""
+                            lines.append(f"  {s.title}{hk}")
+                        self.notify(chr(10).join(lines), timeout=5)
                 else:
-                    lines = [f"🔍 搜索「{arg}」找到 {len(results)} 个："]
-                    for r in results[:8]:
-                        hk = f" [{r.hotkey}]" if r.hotkey else ""
-                        lines.append(f"  {r.title}{hk}")
-                    self.notify(chr(10).join(lines), timeout=5)
+                    if not self._agent_ready:
+                        self.notify("agent 还在加载，请稍候", severity="warning", timeout=2)
+                        return
+                    results = self.agent.search_history(kw)
+                    if not results:
+                        self.notify(f"没找到匹配「{kw}」的脚本", timeout=2)
+                    else:
+                        lines = [f"🔍 搜索「{kw}」找到 {len(results)} 个："]
+                        for r in results[:8]:
+                            hk = f" [{r.hotkey}]" if r.hotkey else ""
+                            lines.append(f"  {r.title}{hk}")
+                        self.notify(chr(10).join(lines), timeout=5)
             elif name == "run":
                 if not arg:
                     self.notify("用法: /run <快捷键>", severity="warning", timeout=2)
