@@ -260,7 +260,7 @@ class JitapApp(App):
             # ---- 快捷键提示（始终显示） ----
             yield Static(
                 "输入: ↑↓选  Enter确认  ESC清空  |  审阅: Y执行  E编辑  S保存  ESC返回  "
-                "|  执行: ESC返回  O展开  Ctrl+C中断  |  全局: Ctrl+Q退出  ?帮助",
+"|  执行: ESC返回  O展开  Ctrl+C中断  |  全局: Ctrl+Q退出  ?帮助",
                 id="hint-bar",
             )
 
@@ -549,7 +549,7 @@ class JitapApp(App):
             if name in ("help", "?", "h"):
                 self._show_command_help()
             elif name in ("list", "ls", "l"):
-                await self._open_scripts_browser()
+                self._open_scripts_browser()
             elif name == "recent":
                 scripts = get_all()
                 recents = sorted(
@@ -619,6 +619,23 @@ class JitapApp(App):
                 )
                 self._render_code(self.selected_script)
                 self.phase = Phase.REVIEW
+                # 用户输入 /run 明确要跳过审阅，直接执行
+                asyncio.create_task(self._action_run())
+            elif name in ("version", "v"):
+                self.notify("📦 jitap 0.1.0  (TUI 脚本生成与沙盒)", timeout=3)
+            elif name in ("about", "info"):
+                self.notify(
+                    chr(10).join([
+                        "jitap — 终端脚本生成与调用器",
+                        "· Python 3.14 + Textual + Ollama/Anthropic",
+                        "· 本地向量库记住你的脚本历史",
+                        "· 源码: 本机 jitap 文件夹",
+                    ]),
+                    timeout=5,
+                )
+            elif name == "theme":
+                self.dark = not self.dark
+                self.notify(f"主题: {'暗' if self.dark else '亮'}", timeout=2)
             elif name == "seed":
                 from Memory.script import seed_if_empty, clear
                 from Memory.seed_scripts import SEED_SCRIPTS
@@ -731,36 +748,15 @@ class JitapApp(App):
         ]
         self.notify(chr(10).join(lines), timeout=6)
 
-    async def _open_scripts_browser(self) -> None:
+    def _open_scripts_browser(self) -> None:
         """打开脚本浏览器，选取后回到 REVIEW 阶段。"""
-        from TUI.main import ScriptsBrowserScreen
-        result: ScriptResult | None = None
-
         def _on_result(r: ScriptResult | None) -> None:
-            nonlocal result
-            result = r
+            if r is not None:
+                self.selected_script = r
+                self._render_code(r)
+                self.phase = Phase.REVIEW
 
         self.push_screen(ScriptsBrowserScreen(), _on_result)
-        # 等 modal 关闭：等 push_screen 的回调完成。
-        # 我们用轮询的方式，因为 push_screen 的回调是在主线程上调用。
-        # 简单做法：直接靠 _on_result 把 result 写出来。
-        # 这里没有 await，回调是同步的，但回调会在 modal 关闭后才触发。
-        # 等价于 yield 出去，让出主循环。
-        # Textual 的回调是同步执行（在主消息循环），所以这里不能简单 await。
-        # 改用 call_later 模式：注册一个 watcher
-        from textual import work
-        @work
-        async def _wait_and_act() -> None:
-            # 等待 modal 关闭
-            while not result and self.screen_stack and any(
-                isinstance(s, ScriptsBrowserScreen) for s in self.screen_stack
-            ):
-                await asyncio.sleep(0.05)
-            if result is not None:
-                self.selected_script = result
-                self._render_code(result)
-                self.phase = Phase.REVIEW
-        _wait_and_act()
 
     def _show_help(self) -> None:
         """显示快捷键 / hotkey 列表。"""
