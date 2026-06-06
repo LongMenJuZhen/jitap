@@ -549,6 +549,8 @@ class JitapApp(App):
     _agent: Agent | None
     _hotkey_ask_stopped: bool = False
     _running_proc: asyncio.subprocess.Process | None = None
+    _ai_task: asyncio.Task | None = None
+
     _status: StatusBar
 
     def __init__(self) -> None:
@@ -854,7 +856,10 @@ class JitapApp(App):
                 asyncio.create_task(self._action_save_to_history())
                 event.stop()
             elif event.key == "escape":
-                self._to_input()
+                if self._ai_task and not self._ai_task.done():
+                    self._ai_task.cancel()
+                else:
+                    self._to_input()
                 event.stop()
             return
 
@@ -1146,6 +1151,9 @@ class JitapApp(App):
             except Exception:
                 pass
 
+        out_text = ""
+        err_text = ""
+        proc = None
         try:
             proc = await asyncio.create_subprocess_exec(
                 "python", tmp_path,
@@ -1183,6 +1191,7 @@ class JitapApp(App):
                 os.unlink(tmp_path)
             except OSError:
                 pass
+            self._save_exec_log(self.selected_script, out_text, err_text, proc.returncode if proc else -1)
 
     async def _abort_running(self) -> None:
         """中断正在执行的子进程。"""
@@ -1197,6 +1206,30 @@ class JitapApp(App):
             self.notify("已中断脚本执行", timeout=2)
         except Exception as e:
             self.notify(f"中断失败：{e}", severity="error", timeout=3)
+
+    def _save_exec_log(self, script, out_text: str, err_text: str, returncode: int) -> None:
+        """把执行结果落到 用户数据目录下的 exec.log。"""
+        try:
+            from datetime import datetime
+            from Memory.settings import get_paths
+            log_path = get_paths().data_dir / "exec.log"
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            ts = datetime.now().isoformat(timespec="seconds")
+            with open(log_path, "a", encoding="utf-8") as f:
+                f.write(f"\n=== {ts} ===\n")
+                f.write(f"脚本: {script.title if script else '(none)'}\n")
+                if script and script.hotkey:
+                    f.write(f"快捷键: {script.hotkey}\n")
+                f.write(f"returncode: {returncode}\n")
+                if out_text:
+                    f.write("--- stdout ---\n")
+                    f.write(out_text)
+                if err_text:
+                    f.write("\n--- stderr ---\n")
+                    f.write(err_text)
+                f.write("\n")
+        except Exception as e:
+            self.notify(f"写日志失败: {e}", severity="warning", timeout=2)
 
     @staticmethod
     def _decode_output(data: bytes) -> str:

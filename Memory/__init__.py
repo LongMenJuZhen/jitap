@@ -1,5 +1,4 @@
-"""
-Memory 模块 — jitap 的记忆层。
+"""Memory 模块 — jitap 的记忆层。
 
 子模块：
 - settings  — 配置（Dynaconf + 派生路径）
@@ -10,6 +9,7 @@ Memory 模块 — jitap 的记忆层。
     from Memory.settings import get_config, get_paths
     import Memory.script as script  # 用 save / get / get_related / ...
     from Memory.lib import LibMemory  # 仅在需要 RAG 时才 import
+    from Memory.safety import check_dangerous  # 危险脚本检测
 """
 
 # 注意：此处只导入 settings（轻量），script/lib 都不 eager import，

@@ -1,5 +1,134 @@
-# todo
-- [ ] i18n
-- [ ] ui设计
-- [ ] 关键词快捷键
-- [ ] 沙盒机制：AI 安全
+# jitap
+
+> 用自然语言指挥 AI 写脚本，敲几个字母就能复用 — 终端里的私人脚本库。
+
+jitap 是一个本地优先的 TUI 应用：你在输入框用中文描述想做的事，它调用本地 LLM
+（Ollama / 任何兼容 Anthropic Messages API 的服务）生成 Python 脚本，回车即可执行。
+常用的脚本会自动学得一个"快捷键"，下次敲几个首字母直接调出。
+
+![TUI](https://placeholder.invalid/tui.png)
+
+## 特性
+
+- 🚀 **启动飞快** — 懒加载 agent、预热后台线程，TUI 0.6s 出现
+- 🧠 **RAG 检索** — 把你常用的 PyPI 包文档喂给 LLM，生成更准
+- 📚 **脚本历史** — 所有用过的脚本都存到本地向量库（ChromaDB）
+- ⭐ **收藏 / 快捷键** — 用多了自动弹建议，自己也可手动 `Ctrl+B` 管理
+- 🌱 **预制脚本** — 首次启动注入 6 个常用工具（列目录、磁盘、系统信息、查大文件、行数统计、环境变量）
+- ⚠️ **危险检测** — 执行前扫描 `rm -rf` / `shutil.rmtree` 等模式，高危操作要二次确认
+- 🛠 **斜杠命令** — `/list` `/find` `/recent` `/stats` `/run <快捷键>` 等
+- 🪟 **可中断** — `Ctrl+C` 中断正在执行的脚本，`Esc` 取消 AI 生成
+
+## 安装
+
+需要 Python 3.14+ 和 [uv](https://github.com/astral-sh/uv)。
+
+```bash
+git clone <repo> jitap
+cd jitap
+uv sync
+```
+
+## 配置
+
+首次启动会复制一份默认配置到：
+
+- Linux: `~/.config/jitap/config.toml`
+- macOS: `~/Library/Application Support/jitap/config.toml`
+- Windows: `%APPDATA%\jitap\jitap\config.toml`
+
+也可以用环境变量覆盖：`JITAP_LLM_API_KEY` / `JITAP_LLM_BASE_URL` / `JITAP_LLM_MODEL`。
+
+最少要设置 `[llm].api_key`，其他可保持默认。
+
+### 用 Ollama（推荐本地）
+
+```toml
+[default.llm]
+api_key = "ollama"  # 任意非空字符串
+base_url = "http://localhost:11434/v1"
+model = "qwen2.5-coder:7b"
+```
+
+## 运行
+
+```bash
+uv run main.py
+```
+
+或者用 textual-dev 带热重载：
+
+```bash
+uv run textual run --dev TUI/main.py:JitapApp
+```
+
+## 使用
+
+1. 在输入框用中文描述要做的事（"把当前目录所有 png 缩到 800px"）
+2. ↑↓ 选候选，回车确认
+3. 看到生成的代码，按 `Y` 执行 / `E` 编辑 / `S` 保存到历史
+4. 多次用过的脚本会被建议一个快捷键
+
+### 快捷键
+
+| 键 | 阶段 | 作用 |
+|---|---|---|
+| `Enter` | INPUT | 确认选择 / 直接执行 |
+| `↑ / ↓` | INPUT | 选候选 |
+| `Esc` | INPUT | 清空 |
+| `Y` | REVIEW | 执行 |
+| `E` | REVIEW | 在编辑器中打开 |
+| `S` | REVIEW | 保存为新脚本到历史 |
+| `O` | EXEC | 展开/折叠代码 |
+| `Ctrl+C` | EXEC | 中断正在执行的脚本 |
+| `Esc` | REVIEW / EXEC | 返回输入（AI 生成时会取消） |
+| `Ctrl+B` | 任何 | 打开脚本浏览器 |
+| `Ctrl+Q` | 任何 | 退出（按两次） |
+| `?` | INPUT | 帮助（含已设快捷键的脚本） |
+
+### 斜杠命令
+
+| 命令 | 作用 |
+|---|---|
+| `/list` | 打开脚本浏览器（= Ctrl+B） |
+| `/find <词>` | 在标题/描述中搜索 |
+| `/recent` | 最近用过的 10 个 |
+| `/favorites` | 收藏的脚本 |
+| `/stats` | 统计信息 |
+| `/run <快捷键>` | 按快捷键直接执行 |
+| `/clear` | 清空输入框 |
+| `/help` | 斜杠命令帮助 |
+
+### 脚本浏览器
+
+`Ctrl+B` 打开，支持：
+
+- `↑↓` 选
+- `Enter` 选来用
+- `D` 删除（要确认）
+- `F` 切换收藏
+- `H` 改快捷键（可清除）
+
+## 数据存储
+
+| 内容 | 位置 |
+|---|---|
+| 脚本历史 | `~/.local/share/jitap/`（或平台对应） |
+| 向量库 | 同上 `lib/` |
+| 配置 | `~/.config/jitap/config.toml` |
+| 执行日志 | `<data_dir>/exec.log` |
+
+数据目录可用 `JITAP_DATA_DIR` 覆盖。
+
+## 测试
+
+```bash
+uv run pytest                    # 全部
+uv run pytest tests/test_X.py    # 单文件
+uv run pytest -k pattern         # 按名字过滤
+```
+
+## 缺陷反馈
+
+明显的功能缺失或报错请直接提 issue。如果你 fork 后自己改了核心 prompt，
+`Agent/prompt/script_template.py` 是 AI 写脚本时的参考模板。
