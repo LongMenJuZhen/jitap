@@ -264,14 +264,23 @@ class JitapApp(App):
 
     # ======================== 生命周期 ========================
 
+    def _loop_alive(self) -> bool:
+        """事件循环是否还活着（避免在退出后调用 call_from_thread 产生 RuntimeWarning）。"""
+        loop = getattr(self, "_loop", None)
+        return loop is not None and not loop.is_closed()
+
     def _safe_update_status(self, **kwargs) -> None:
         """线程安全地更新状态栏。事件循环关闭时静默忽略。"""
+        if not self._loop_alive():
+            return
         try:
             self.call_from_thread(self._status.update_state, **kwargs)
         except (RuntimeError, Exception):
-            pass  # event loop closed or app gone
+            pass
 
     def _safe_notify(self, msg: str, **kwargs) -> None:
+        if not self._loop_alive():
+            return
         try:
             self.call_from_thread(self.notify, msg, **kwargs)
         except (RuntimeError, Exception):

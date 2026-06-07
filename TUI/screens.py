@@ -77,19 +77,6 @@ class HotkeyModal(ModalScreen[Optional[str]]):
                 yield Button("⏭ 跳过", id="hk-skip")
                 yield Button("🚪 以后再说", id="hk-later")
 
-    def _safe_update_status(self, **kwargs) -> None:
-        """线程安全地更新状态栏。事件循环关闭时静默忽略。"""
-        try:
-            self.call_from_thread(self._status.update_state, **kwargs)
-        except (RuntimeError, Exception):
-            pass  # event loop closed or app gone
-
-    def _safe_notify(self, msg: str, **kwargs) -> None:
-        try:
-            self.call_from_thread(self.notify, msg, **kwargs)
-        except (RuntimeError, Exception):
-            pass
-
     def on_mount(self) -> None:
         self.query_one("#hotkey-input", Input).focus()
 
