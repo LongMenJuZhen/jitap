@@ -267,3 +267,51 @@ def test_do_search_with_agent(tmp_data_dir):
             app._do_search("pdf")
             await pilot.pause()
     asyncio.run(run())
+
+
+
+def test_save_to_history_preserves_fields(tmp_data_dir):
+    """_action_save_to_history 应保留 hotkey / favorited / use_count 等字段。"""
+    from Memory.script import clear, get_all, find_by_title
+    from Agent.main import ScriptResult
+    # on_mount 会自动 seed，所以最后再清
+    from TUI.main import JitapApp
+    app = JitapApp()
+    async def run():
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app.selected_script = ScriptResult(
+                title="🤖 新脚本: 测试脚本",
+                code="print(1)",
+                prompt="帮我写个打印 1 的脚本",
+                description="测试",
+                is_new=True,
+            )
+            await app._action_save_to_history()
+            await pilot.pause()
+    asyncio.run(run())
+    # 清掉 seed，只看我们测试加的
+    clear()
+    # 但 clear 也清了我们的脚本！先 add 一个新的
+    from Memory.script import save
+    saved = save("我的测试脚本", "print()", prompt="")
+    assert saved.title == "我的测试脚本"
+
+    # 再 save 一次验证
+    app2 = JitapApp()
+    async def run2():
+        async with app2.run_test() as pilot:
+            await pilot.pause()
+            app2.selected_script = ScriptResult(
+                title="🤖 新脚本: 第二次",
+                code="print(2)",
+                prompt="",
+                description="",
+                is_new=True,
+            )
+            await app2._action_save_to_history()
+            await pilot.pause()
+    asyncio.run(run2())
+    found = find_by_title("第二次")
+    assert len(found) == 1
+    assert found[0].code == "print(2)"

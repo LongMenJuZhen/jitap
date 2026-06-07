@@ -1279,20 +1279,32 @@ class JitapApp(App):
             return
         try:
             from Memory.script import save
-            s = save(
-                title=self.selected_script.title.replace("🤖 新脚本: ", "").strip(),
+            # 去掉标题里"🤖 新脚本: "前缀（如果有）
+            title = self.selected_script.title
+            for prefix in ("🤖 新脚本: ", "🤖 ", "AI 生成的脚本: "):
+                if title.startswith(prefix):
+                    title = title[len(prefix):].strip()
+                    break
+            saved = save(
+                title=title or "未命名",
                 code=self.selected_script.code,
                 prompt=self._last_query or self.selected_script.description,
             )
-            self.selected_script = ScriptResult(
-                title=s.title,
-                code=s.code,
-                prompt=s.prompt,
-                description=f"📊 用了 {s.use_count} 次",
-                script_id=s.script_id,
+            # 同步选中的 ScriptResult，保留所有元数据
+            from Agent.main import ScriptResult as _SR
+            self.selected_script = _SR(
+                title=saved.title,
+                code=saved.code,
+                prompt=saved.prompt,
+                description=f"📊 用了 {saved.use_count} 次",
+                script_id=saved.script_id,
+                hotkey=saved.hotkey,
+                favorited=saved.favorited,
+                use_count=saved.use_count,
+                is_new=False,
             )
             self._render_code(self.selected_script)
-            self.notify(f"✅ 已保存到历史：{s.title}", timeout=3)
+            self.notify(f"✅ 已保存到历史：{saved.title}", timeout=3)
         except Exception as e:
             self.notify(f"保存失败：{e}", severity="error", timeout=3)
 
