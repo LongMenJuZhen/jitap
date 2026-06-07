@@ -33,16 +33,24 @@ def _isolate_settings(monkeypatch, tmp_path):
     monkeypatch.setenv("JITAP_CONFIG_DIR", str(config_dir))
     monkeypatch.setenv("JITAP_EMBED_MODEL", TEST_EMBED_MODEL)
 
-    # 重置单例
+    # 重置单例 + ollama 探测缓存（让 mock 的 urlopen 重新生效）
+    # + i18n 回到 zh（避免 /lang en 测试漏出来影响后续中文断言）
     import Memory.settings as settings_mod
     import Memory.vector_store as vs_mod
+    import i18n
     settings_mod._cfg = None
     vs_mod._vector_store = None
+    vs_mod._OLLAMA_MODELS_CACHE = None
+    vs_mod._OLLAMA_MODELS_TS = 0.0
+    i18n.set_lang("zh")
 
     yield data_dir
 
     settings_mod._cfg = None
     vs_mod._vector_store = None
+    vs_mod._OLLAMA_MODELS_CACHE = None
+    vs_mod._OLLAMA_MODELS_TS = 0.0
+    i18n.set_lang("zh")
 
 
 @pytest.fixture

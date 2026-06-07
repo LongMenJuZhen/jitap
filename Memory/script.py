@@ -229,7 +229,11 @@ def get_related(query: str) -> list[Script]:
 # ======================== 写 ========================
 
 def save(title: str, code: str, prompt: str = "") -> Script:
-    """保存一个新脚本，返回 Script 对象。"""
+    """保存一个新脚本，返回 Script 对象。
+
+    embed 模型不可用时不会抛出 — 仍写入元数据以便后续检索/编辑，
+    只是 embedding 不会落盘。
+    """
     script = Script(
         script_id=uuid.uuid4().hex,
         title=title,
@@ -242,10 +246,15 @@ def save(title: str, code: str, prompt: str = "") -> Script:
         vdb.delete(ids=[script.script_id])
     except Exception:
         pass
-    vdb.add_documents(
-        [Document(page_content=_index_text(script), metadata=_meta_from_script(script))],
-        ids=[script.script_id],
-    )
+    try:
+        vdb.add_documents(
+            [Document(page_content=_index_text(script), metadata=_meta_from_script(script))],
+            ids=[script.script_id],
+        )
+    except Exception as e:
+        # 常见原因：ollama 没拉 embed model / 404 / 网络断。
+        # metadata 已生成但没嵌入向量，列表/读 metadata 仍可用。
+        logger.warning("save() 嵌入失败（%s 已写入元数据，但无向量）: %s", title, e)
     return script
 
 
@@ -385,44 +394,94 @@ def toggle_favorite(script_id: str) -> bool | None:
 _SEEDED_FLAG = "__seeded__"
 
 
+_last_seed_error: str = ""
+
+
+def last_seed_error() -> str:
+    """最近一次 seed_if_empty 期间捕获的 embed 错误信息。空字符串表示没有。"""
+    return _last_seed_error
+
+
 def seed_if_empty(seed_scripts: list[dict]) -> int:
     """脚本库为空时，注入预制脚本。
 
-    注入后会写一条空脚本（特殊 id 标记），确保下次启动不再注入。
-    seed_scripts 元素格式: {"title", "code", "prompt", "hotkey"(可选)}
-    返回新插入的脚本数量。
+    批量 add_documents 一次嵌入 10 个，节省 9 次 HTTP 调用。
+    单次失败时逐个 fallback，保证尽量多的脚本能进去。
     """
+    global _last_seed_error
     vdb = _collection()
     existing_ids = vdb.get()["ids"]
     if existing_ids:
+        _last_seed_error = ""
         return 0
-    inserted = 0
-    for spec in seed_scripts:
-        if not spec.get("title") or not spec.get("code"):
-            continue
-        s = save(
+    _last_seed_error = ""
+
+    valid = [spec for spec in seed_scripts if spec.get("title") and spec.get("code")]
+    if not valid:
+        return 0
+    now = datetime.now().isoformat()
+    scripts = []
+    docs = []
+    for spec in valid:
+        s = Script(
+            script_id=uuid.uuid4().hex,
             title=spec["title"],
             code=spec["code"],
             prompt=spec.get("prompt", ""),
+            created_at=now,
         )
+        scripts.append((s, spec))
+        docs.append(Document(page_content=_index_text(s), metadata=_meta_from_script(s)))
+
+    # 一次性 add_documents
+    try:
+        vdb.add_documents(docs, ids=[s.script_id for s, _ in scripts])
+        inserted = len(scripts)
+    except Exception as e:
+        # 批量失败时逐个 save（save 内部 catch）
+        logger.warning("批量 seed 嵌入失败，逐个回退: %s", e)
+        _last_seed_error = str(e)
+        inserted = 0
+        for spec in valid:
+            try:
+                saved = save(
+                    title=spec["title"],
+                    code=spec["code"],
+                    prompt=spec.get("prompt", ""),
+                )
+                if spec.get("hotkey"):
+                    try:
+                        set_hotkey(saved.script_id, spec["hotkey"])
+                    except Exception as e2:
+                        logger.warning("set_hotkey 失败: %s", e2)
+                inserted += 1
+            except Exception as e2:
+                logger.warning("save 失败: %s", e2)
+        return inserted
+
+    # 批量成功后逐个 set_hotkey
+    for s, spec in scripts:
         if spec.get("hotkey"):
-            set_hotkey(s.script_id, spec["hotkey"])
-        inserted += 1
-    # 标记位：避免重复 seed
-    if inserted:
+            try:
+                set_hotkey(s.script_id, spec["hotkey"])
+            except Exception as e:
+                logger.warning("set_hotkey(%s) 失败: %s", s.script_id, e)
+
+    # 标记位
+    try:
         flag = Script(
             script_id=_SEEDED_FLAG,
             title="(seed-marker)",
             code="",
-            created_at=datetime.now().isoformat(),
+            created_at=now,
         )
-        try:
-            vdb.add_documents(
-                [Document(page_content="seeded", metadata=_meta_from_script(flag))],
-                ids=[_SEEDED_FLAG],
-            )
-        except Exception as e:
-            logger.warning("写 seed 标记失败: %s", e)
+        vdb.add_documents(
+            [Document(page_content="seeded", metadata=_meta_from_script(flag))],
+            ids=[_SEEDED_FLAG],
+        )
+    except Exception as e:
+        logger.warning("写 seed 标记失败: %s", e)
+        _last_seed_error = str(e)
     return inserted
 
 

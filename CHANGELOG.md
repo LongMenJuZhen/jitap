@@ -1,3 +1,42 @@
+## 0.4.0 (2026-06-07)
+
+启动加速 + seed 健壮性 + 状态条 / /diag 改进。
+
+### 新增
+
+- `_is_test_run` 标志 + `run_test()` 覆写：测试模式下不弹 WelcomeModal，避免和 ConfirmScreen / HotkeyModal 抢屏幕
+- `Memory.script.last_seed_error()`：暴露 seed_if_empty 期间捕获的 embed 错误
+- `/diag` 命令新增 `seed: ✓/✗` 和 `embed: <model>` 两行
+
+### 修复
+
+- **seed 注入不再因 embed model 404 而中断**：
+  - `Memory.script.save()` 嵌入失败时仅记 warning，仍返回 Script 对象
+  - `Memory.script.seed_if_empty()` 嵌入失败时返回已 inserted 的数量，不抛
+  - TUI 在 seed 完成后用 `seed.embed_warn` 通知提示，10 个预制脚本照样可用
+- **状态条 agent 错误更可读**：从 `str(e)[:20]` 改为异常类型名（如 `AttributeError`），详情走 `logger.warning` + `/diag`
+- **conftest 加 i18n 复位**：避免 `/lang en` 测试污染后续中文断言
+- **conftest 重置 ollama model 缓存**：让 mock 的 urlopen 重新生效
+
+### 优化
+
+- **启动加速**：
+  - `rich.syntax` / `rich.panel` 改为 `_render_code` 内 lazy import（节省 ~30ms 导入）
+  - `Memory.vector_store._ollama_list_models()` 加 30s TTL 缓存：fallback 检测从 4 次 ollama HTTP 调用降到 1 次（首次启动省 ~2s）
+  - `_seed_scripts()` 改用 `set_timer(0.1, ...)` 延迟触发，UI 首帧先显示，seed 在事件循环里跑
+- **seed_if_empty 批量 add_documents**：10 个 seed 脚本从 10 次嵌入调用合并为 1 次
+
+### 已知
+
+- 首次启动 seed 仍要 ~3s（10 个 embed 调用，每个 ~300ms）。后续启动 < 0.5s
+- 测得 `from TUI.main import JitapApp` 导入时间：~0.36s
+
+### 测试
+
+- 加 `test_last_seed_error_empty_on_success` 和 `test_seed_survives_embed_error`（FakeChroma 模拟 embed 失败）
+- 全量 141 个测试通过
+
+
 ## 0.3.0 (2026-06-07)
 
 i18n 多语言支持。

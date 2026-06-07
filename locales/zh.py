@@ -87,6 +87,7 @@ MESSAGES = {
     # ===== 状态条 / 通用消息 =====
     "seed.injected": "已注入 {n} 个预制脚本到历史库",
     "seed.injected_fail": "注入预制脚本失败：{err}",
+    "seed.embed_warn": "⚠️ 预制脚本已存，但向量搜索暂不可用：{err}",
     "seed.reinjected": "已重新注入 {n} 个预制脚本",
     "ollama.warn": "ollama 未就绪：{msg}",
 

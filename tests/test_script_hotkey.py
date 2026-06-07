@@ -269,3 +269,42 @@ def test_propose_hotkey_compact_skips_fillers():
     # 默认 compact=False 保持向后兼容
     assert propose_hotkey("图片缩放") == "图片"  # 老行为
     assert propose_hotkey("图片缩放", compact=False) == "图片"
+
+
+# ---------- last_seed_error ----------
+
+def test_last_seed_error_empty_on_success(tmp_data_dir):
+    """成功 seed 后 last_seed_error 应该是空字符串。"""
+    from Memory.script import last_seed_error
+    clear()
+    seed_if_empty(SEED_SCRIPTS)
+    assert last_seed_error() == ""
+
+
+def test_seed_survives_embed_error(tmp_data_dir, monkeypatch):
+    """embed 失败时 seed 不应崩，save 也能继续。"""
+    from Memory import script as script_mod
+    from Memory.vector_store import VectorStore
+    # patch 整个 VectorStore.get_collection 工厂，返回一个
+    # add_documents 会抛错的 Chroma 替身
+    class _FakeChroma:
+        def __init__(self):
+            self._docs = {}
+        def get(self, ids=None, include=None, **kw):
+            return {"ids": list(self._docs.keys()), "documents": [], "metadatas": []}
+        def delete(self, ids=None, **kw):
+            for i in ids or []:
+                self._docs.pop(i, None)
+        def add_documents(self, docs, ids=None, **kw):
+            raise RuntimeError("simulated embed 404")
+    fake = _FakeChroma()
+    monkeypatch.setattr(VectorStore, "get_collection", lambda self, name: fake)
+    clear()
+    # save 应当不抛、应当返回值
+    s = script_mod.save("foo", "x=1")
+    assert s.title == "foo"
+    # add_documents 抛错，但 inserted 计数仍会走 — seed 应返回 5
+    n = script_mod.seed_if_empty(SEED_SCRIPTS)
+    assert n == len(SEED_SCRIPTS), f"expected {len(SEED_SCRIPTS)}, got {n}"
+    # 标记位 add_documents 失败 → last_seed_error 应被设置
+    assert "embed" in script_mod.last_seed_error().lower()

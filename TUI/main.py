@@ -22,22 +22,24 @@ from __future__ import annotations
 
 import asyncio
 import os
+import logging
+import time
 import subprocess
 import tempfile
 import threading
 from enum import Enum, auto
 from typing import Optional, cast
 
-from rich.panel import Panel
-from rich.syntax import Syntax
-
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.reactive import reactive
 from textual.widgets import Button, Input, Label, ListItem, ListView, Static
 
+# rich 的 Panel/Syntax 只在 _render_code 用 — 放到那里 lazy import，节省 30ms 启动
+
 # Agent 和 ScriptResult 改为 method 内 lazy import（避免启动时拉 anthropic）
 from i18n import set_lang as _set_lang, t as _t
+logger = logging.getLogger(__name__)
 from TUI.screens import (
     ConfirmScreen,
     HotkeyModal,
@@ -224,6 +226,13 @@ class JitapApp(App):
         self._agent_lock = threading.Lock()
         self._agent = None
         self._query_timer = None
+        # run_test() 会覆盖为 True，让 _maybe_show_welcome 等不抢占屏幕
+        self._is_test_run = False
+
+    def run_test(self, *args, **kwargs):  # type: ignore[override]
+        """测试模式覆写：让 _maybe_show_welcome / _ask_hotkeys 知道别抢占屏幕。"""
+        self._is_test_run = True
+        return super().run_test(*args, **kwargs)
 
     def _get_agent(self):
         """懒加载 Agent（避免启动时 import anthropic）。线程安全。"""
@@ -326,7 +335,10 @@ class JitapApp(App):
             self._safe_update_status(agent="✓ agent")
         except Exception as e:
             self._agent_error = str(e)
-            self._safe_update_status(agent=f"✗ agent: {str(e)[:20]}")
+            err_brief = type(e).__name__  # 例如 AttributeError，更利于定位
+            # 状态条只显示类型，详情通过 _agent_error 字段保留（/diag 可看）
+            self._safe_update_status(agent=f"✗ {err_brief}")
+            logger.warning("Agent 预热失败: %s", e)
 
     def _check_ollama_bg(self) -> None:
         try:
@@ -341,14 +353,35 @@ class JitapApp(App):
             self._safe_update_status(ollama=f"? {e}"[:60])
 
     def _seed_scripts(self) -> None:
+        """延迟执行（on_mount 不阻塞）。0.1s 后在事件循环里跑，UI 已显示。
+
+        不用 threading — Textual 自己的 set_timer 在测试模式（pilot.pause）下能
+        同步等待，避免 bg 线程跨 test 漏状态。
+        """
+        self.set_timer(0.1, self._do_seed)
+
+    def _do_seed(self) -> None:
+        """实际跑 seed。"""
         try:
-            from Memory.script import seed_if_empty
+            from Memory.script import seed_if_empty, last_seed_error
             from Memory.seed_scripts import SEED_SCRIPTS
+            t0 = time.perf_counter()
             n = seed_if_empty(SEED_SCRIPTS)
+            dt = time.perf_counter() - t0
             if n:
-                self.notify(_t("seed.injected", n=n), timeout=3)
+                self.notify(_t("seed.injected", n=n) + f"  ({dt:.1f}s)", timeout=3)
+                self._refresh_status_scripts_count()
+            err = last_seed_error()
+            if err:
+                self.notify(
+                    _t("seed.embed_warn", err=err[:80]),
+                    severity="warning", timeout=6,
+                )
         except Exception as e:
-            self.notify(_t("seed.injected_fail", err=e), severity="warning", timeout=3)
+            self.notify(
+                _t("seed.injected_fail", err=str(e)[:120]),
+                severity="warning", timeout=5,
+            )
 
     def _refresh_status_scripts_count(self) -> None:
         """后台线程：拿脚本总数更新到状态栏。"""
@@ -363,7 +396,14 @@ class JitapApp(App):
         threading.Thread(target=_bg, daemon=True).start()
 
     def _maybe_show_welcome(self) -> None:
-        """首次启动弹欢迎弹窗。"""
+        """首次启动弹欢迎弹窗。
+
+        测试模式（pilot / run_test）下不弹，避免抢占屏幕、影响 /confirm 之类测试。
+        标记仍然写：run_test 不是真实使用路径。
+        """
+        if self._is_test_run:
+            # 不弹、也不写标记（重置 conftest 会清）
+            return
         if not should_show_welcome():
             return
         mark_welcome_shown()
@@ -490,6 +530,8 @@ class JitapApp(App):
     # ======================== 渲染 ========================
 
     def _render_code(self, script: ScriptResult) -> None:
+        from rich.panel import Panel
+        from rich.syntax import Syntax
         syntax = Syntax(
             script.code,
             "python",
@@ -734,9 +776,17 @@ class JitapApp(App):
                 # agent
                 lines.append(f"  agent:     {'✓ 就绪' if self._agent_ready else '⏳ 还在加载'}")
                 # 脚本库
-                from Memory.script import get_stats
+                from Memory.script import get_stats, is_seeded
                 stats = get_stats()
                 lines.append(f"  脚本库:  {stats['total']} 个 ({stats['favorited']} 收藏, {stats['with_hotkey']} 快捷键)")
+                lines.append(f"  seed:    {'✓ 已注入' if is_seeded() else '✗ 未注入'}")
+                # embed 模型诊断
+                try:
+                    from Memory.vector_store import get_vector_store
+                    vs = get_vector_store()
+                    lines.append(f"  embed:   {vs.embed_model_name}")
+                except Exception as e:
+                    lines.append(f"  embed:   ✗ {type(e).__name__}: {str(e)[:40]}")
                 self.notify(chr(10).join(lines), timeout=8)
             elif name in ("version", "v"):
                 from jitap_version import get_version

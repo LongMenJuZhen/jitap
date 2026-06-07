@@ -18,31 +18,53 @@ logger = logging.getLogger(__name__)
 # Ollama 不可用 / 想要的 model 没 pull 时自动 fallback 的清单（按顺序）
 _EMBED_FALLBACKS = ("nomic-embed-text", "all-minilm", "mxbai-embed-large")
 
+# 模块级缓存：避免每次启动都打 4 次 ollama API（~1-2s）
+_OLLAMA_MODELS_CACHE: list[str] | None = None
+_OLLAMA_MODELS_TS: float = 0.0
+_OLLAMA_TTL = 30.0  # 秒
 
-def _ollama_has_model(name: str) -> bool:
-    """检查 ollama 本地是否有指定 model。"""
+
+def _ollama_list_models() -> list[str] | None:
+    """返回 ollama 已安装的 model 名（去 tag），失败返回 None。30s TTL 缓存。"""
+    global _OLLAMA_MODELS_CACHE, _OLLAMA_MODELS_TS
+    import time as _t
+    now = _t.monotonic()
+    if _OLLAMA_MODELS_CACHE is not None and now - _OLLAMA_MODELS_TS < _OLLAMA_TTL:
+        return _OLLAMA_MODELS_CACHE
     try:
         import urllib.request
         import json
         with urllib.request.urlopen("http://localhost:11434/api/tags", timeout=2) as r:
             data = json.loads(r.read().decode("utf-8"))
-        models = {m.get("name", "").split(":")[0] for m in data.get("models", [])}
-        return name.split(":")[0] in models
+        names = [m.get("name", "").split(":")[0] for m in data.get("models", [])]
+        _OLLAMA_MODELS_CACHE = names
+        _OLLAMA_MODELS_TS = now
+        return names
     except Exception:
-        # ollama 没起 → 探测不到也算有（让 OllamaEmbeddings 自己抛更明确的错）
+        return None  # ollama 没起 / 网络断
+
+
+def _ollama_has_model(name: str) -> bool:
+    """检查 ollama 本地是否有指定 model。ollama 不可用时返回 True（让 OllamaEmbeddings 自己抛）。"""
+    models = _ollama_list_models()
+    if models is None:
         return True
+    return name.split(":")[0] in models
 
 
 def _resolve_embed_model(requested: str) -> str:
-    """如果 requested 模型在 ollama 找不到，按 _EMBED_FALLBACKS 顺序找一个能用的。"""
+    """如果 requested 模型在 ollama 找不到，按 _EMBED_FALLBACKS 顺序找一个能用的。
+
+    只调一次 ollama /api/tags，循环里复用结果。
+    """
     if _ollama_has_model(requested):
         return requested
     logger.warning("配置的 embed model %r 在 ollama 找不到，尝试 fallback", requested)
+    models = _ollama_list_models() or []
     for fb in _EMBED_FALLBACKS:
-        if _ollama_has_model(fb):
-            logger.warning("  → 自动改用 %r（如要真正用 %r 请 `ollama pull %s`）", fb, requested, requested)
+        if fb.split(":")[0] in models:
+            logger.warning("  → 自动改用 %r（如要真正用 %r 请 ollama pull %s）", fb, requested, requested)
             return fb
-    # 一个 fallback 都没有：原样返回让 OllamaEmbeddings 抛错
     return requested
 
 
