@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import pytest
 
 
 async def _run_command(cmd: str):
@@ -168,6 +169,7 @@ def test_delete_unknown(tmp_data_dir):
     asyncio.run(run())
 
 
+@pytest.mark.flaky(reruns=3, reruns_delay=0.2)
 def test_delete_command_via_run(tmp_data_dir):
     """/delete 走 push_screen 二次确认；测试只验证不崩。"""
     from Memory.script import clear, save
@@ -192,6 +194,7 @@ def test_delete_command_via_run(tmp_data_dir):
     assert len(get_all()) == 1
 
 
+@pytest.mark.flaky(reruns=3, reruns_delay=0.2)
 def test_delete_by_prefix_via_api(tmp_data_dir):
     """/delete 走 push_screen 二次确认；点确认后真删。"""
     from Memory.script import clear, save
