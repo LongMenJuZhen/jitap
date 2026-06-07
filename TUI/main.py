@@ -222,6 +222,7 @@ class JitapApp(App):
         super().__init__()
         self._agent_lock = threading.Lock()
         self._agent = None
+        self._query_timer = None
 
     @property
     def agent(self) -> Agent:
@@ -435,6 +436,13 @@ class JitapApp(App):
             panel.remove_class("folded")
 
     def watch_query(self, query: str) -> None:
+        # 防抖：取消上一次的 pending timer，重新延迟 0.15s 再查
+        if hasattr(self, "_query_timer") and self._query_timer is not None:
+            self._query_timer.stop()
+        self._query_timer = self.set_timer(0.15, lambda: self._do_search(query))
+
+    def _do_search(self, query: str) -> None:
+        """实际执行搜索（防抖后被调）。"""
         if not query.strip():
             self.candidates = []
             self.show_candidates = False

@@ -226,3 +226,44 @@ def test_save_exec_log_triggers_rotation(tmp_data_dir, tmp_path):
         from Memory import settings
         settings._cfg = None
         settings._paths = None  # type: ignore
+
+
+
+def test_search_debounce_runs(tmp_data_dir):
+    """防抖搜索能跑通（不崩）。"""
+    from Memory.script import clear, save
+    clear()
+    save("PDF 提取", "print()", prompt="")
+
+    from TUI.main import JitapApp
+    app = JitapApp()
+    async def run():
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            # 触发 search（agent 可能还没好）
+            app._do_search("pdf")
+            await pilot.pause()
+            # timer 也跑一遍
+            app.watch_query("pdf")
+            await pilot.pause()
+            await pilot.pause()
+    asyncio.run(run())
+
+
+def test_do_search_with_agent(tmp_data_dir):
+    """_do_search 在 agent 就绪时跑通。"""
+    from Memory.script import clear, save
+    clear()
+    save("PDF 提取", "print()", prompt="")
+
+    from TUI.main import JitapApp
+    app = JitapApp()
+    # 强制 agent 就绪
+    app._agent_ready = True
+
+    async def run():
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app._do_search("pdf")
+            await pilot.pause()
+    asyncio.run(run())
