@@ -8,6 +8,7 @@
 - `/bookmarks` / `/bm` 作为 `/favorites` 的别名
 - `/log <N>` 显示执行日志（默认 20 行）
 - `/untag` / `/unmark` 清除脚本的快捷键
+- `/dup <名>` 复制脚本
 - `Ctrl+L` 清空执行日志视图
 - `WelcomeModal` 首次启动展示
 - `exec.log` 自动轮转（>1MB 或 >3000 行）
