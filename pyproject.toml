@@ -24,4 +24,5 @@ dependencies = [
 [dependency-groups]
 dev = [
     "pytest>=9.0.3",
+    "pytest-rerunfailures>=16.0",
 ]
