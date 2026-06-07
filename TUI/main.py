@@ -257,9 +257,9 @@ class JitapApp(App):
 
             # ---- 操作按钮 ----
             with Horizontal(id="action-bar"):
-                yield Button("✅ 执行 [Y]", id="btn-run", variant="success")
-                yield Button("✏️ 编辑 [E]", id="btn-edit")
-                yield Button("💾 保存到历史", id="btn-save")
+                yield Button(_t("btn.run"), id="btn-run", variant="success")
+                yield Button(_t("btn.edit"), id="btn-edit")
+                yield Button(_t("btn.save"), id="btn-save")
 
             # ---- 状态条 ----
             self._status = StatusBar()
@@ -346,9 +346,9 @@ class JitapApp(App):
             from Memory.seed_scripts import SEED_SCRIPTS
             n = seed_if_empty(SEED_SCRIPTS)
             if n:
-                self.notify(f"已注入 {n} 个预制脚本到历史库", timeout=3)
+                self.notify(_t("seed.injected", n=n), timeout=3)
         except Exception as e:
-            self.notify(f"注入预制脚本失败：{e}", severity="warning", timeout=3)
+            self.notify(_t("seed.injected_fail", err=e), severity="warning", timeout=3)
 
     def _refresh_status_scripts_count(self) -> None:
         """后台线程：拿脚本总数更新到状态栏。"""
@@ -400,9 +400,9 @@ class JitapApp(App):
                 try:
                     from Memory.script import set_hotkey
                     set_hotkey(s.script_id, result)
-                    self.notify(f"已为「{s.title}」设置快捷键 [b]{result}[/b]", timeout=3)
+                    self.notify(_t("hotkey.set_ok", title=s.title, hk=result), timeout=3)
                 except Exception as e:
-                    self.notify(f"设置快捷键失败：{e}", severity="error", timeout=3)
+                    self.notify(_t("hotkey.set_fail", err=e), severity="error", timeout=3)
             # 继续下一个
             self._push_next_hotkey_modal(candidates, idx + 1)
 
@@ -462,7 +462,7 @@ class JitapApp(App):
             self.candidates = self._get_agent().search_history(query)
             self.show_candidates = True
         except Exception as e:
-            self.notify(f"搜索历史失败：{e}", severity="warning", timeout=3)
+            self.notify(_t("search.fail", err=e), severity="warning", timeout=3)
             self.candidates = []
             self.show_candidates = False
 
@@ -480,7 +480,7 @@ class JitapApp(App):
                 tag = "📜"
             label = f"{tag} {script.title}{hotkey_badge}  │  {script.description[:35]}"
             list_view.append(ListItem(Label(label)))
-        list_view.append(ListItem(Label("🤖 叫 AI 写个新的...")))
+        list_view.append(ListItem(Label(_t("candidate.ai_new"))))
         if list_view.children:
             list_view.index = 0
 
@@ -530,7 +530,7 @@ class JitapApp(App):
         if event.key == "ctrl+l":
             try:
                 self.query_one("#exec-log", Static).update("")
-                self.notify("已清空执行日志视图（exec.log 文件未动）", timeout=2)
+                self.notify(_t("exec.view_cleared"), timeout=2)
             except Exception:
                 pass
             event.stop()
@@ -550,7 +550,7 @@ class JitapApp(App):
                 return
             if not self._exit_confirm:
                 self._exit_confirm = True
-                self.notify("再按一次 Ctrl+Q 退出", severity="warning", timeout=2)
+                self.notify(_t("exit.confirm"), severity="warning", timeout=2)
                 event.stop()
                 return
             self.exit()
@@ -681,7 +681,7 @@ class JitapApp(App):
                         self.notify(chr(10).join(lines), timeout=5)
                 else:
                     if not self._agent_ready:
-                        self.notify("agent 还在加载，请稍候", severity="warning", timeout=2)
+                        self.notify(_t("agent.not_ready"), severity="warning", timeout=2)
                         return
                     results = self._get_agent().search_history(kw)
                     if not results:
@@ -899,7 +899,7 @@ class JitapApp(App):
                 if set_hotkey(s_target.script_id, ""):
                     self.notify(_t("untag.cleared", title=s_target.title), timeout=2)
                 else:
-                    self.notify("清除失败", severity="error", timeout=2)
+                    self.notify(_t("untag.fail"), severity="error", timeout=2)
             elif name == "delete":
                 from Memory.script import find_by_title
                 from Memory.script import get_by_hotkey
@@ -910,7 +910,7 @@ class JitapApp(App):
                 direct = get_by_hotkey(arg)
                 targets = [direct] if direct else find_by_title(arg, limit=5)
                 if not targets:
-                    self.notify(f"没找到匹配「{arg}」的脚本", severity="warning", timeout=2)
+                    self.notify(_t("common.not_found", arg=arg), severity="warning", timeout=2)
                     return
                 titles = "、".join(s.title for s in targets)
                 def _on_confirm(yes: bool | None) -> None:
@@ -922,7 +922,7 @@ class JitapApp(App):
                         except Exception as e:
                             self.notify(_t("delete.fail", err=e), severity="error", timeout=3)
                     else:
-                        self.notify("已取消", timeout=1)
+                        self.notify(_t("common.cancel"), timeout=1)
                 self.push_screen(
                     ConfirmScreen(f"删除 {len(targets)} 个脚本？\n{titles}"),
                     _on_confirm,
@@ -989,7 +989,7 @@ class JitapApp(App):
             out = "\n".join(f"=== {c}" for c in head)
             self.notify(out, timeout=8)
         except Exception as e:
-            self.notify(f"读日志失败: {e}", severity="error", timeout=3)
+            self.notify(_t("log.fail", err=e), severity="error", timeout=3)
 
     def _show_command_help(self) -> None:
         lines = [
@@ -1079,17 +1079,17 @@ class JitapApp(App):
             if s and s.title != q:
                 # 填充为标题，但保留快捷键提示
                 self.query = s.title
-                self.notify(f"补全 → {s.title}  ([b]{s.hotkey}[/b])", timeout=2)
+                self.notify(_t("tab.complete_to_hk", title=s.title, hk=s.hotkey), timeout=2)
                 return
             # 2) 标题前缀匹配
             for s in get_all():
                 if s.title.startswith(q) and len(s.title) > len(q):
                     self.query = s.title
-                    self.notify(f"补全 → {s.title}", timeout=1)
+                    self.notify(_t("tab.complete_to_title", title=s.title), timeout=1)
                     return
-            self.notify("（无匹配）", timeout=1)
+            self.notify(_t("tab.no_match"), timeout=1)
         except Exception as e:
-            self.notify(f"补全失败: {e}", severity="warning", timeout=2)
+            self.notify(_t("tab.fail", err=e), severity="warning", timeout=2)
 
     def _confirm_selection(self) -> None:
         list_view = cast(ListView, self.query_one("#candidate-list", ListView))
@@ -1126,7 +1126,7 @@ class JitapApp(App):
                 self._stream_code(buffer)
                 await asyncio.sleep(0)
         except Exception as e:
-            self.notify(f"生成失败：{e}", severity="error", timeout=5)
+            self.notify(_t("ai.fail", err=e), severity="error", timeout=5)
             self._to_input()
             return
 
@@ -1140,7 +1140,7 @@ class JitapApp(App):
                 )
 
         self.selected_script = ScriptResult(
-            title=f"🤖 新脚本: {query[:20]}{'...' if len(query) > 20 else ''}",
+            title=_t("ai.new_title", q=query[:20] + ('...' if len(query) > 20 else '')),
             code=buffer,
             description=f"根据指令「{query}」AI 生成的脚本",
             is_new=True,
@@ -1167,7 +1167,7 @@ class JitapApp(App):
         self.code_folded = True
 
         log_widget = self.query_one("#exec-log", Static)
-        log_widget.update("[yellow]>>> 正在执行...[/yellow]")
+        log_widget.update(f"[yellow]{_t('exec.running')}[/yellow]")
 
         with tempfile.NamedTemporaryFile(
             mode="w", suffix=".py", delete=False, encoding="utf-8"
@@ -1200,7 +1200,7 @@ class JitapApp(App):
             except asyncio.TimeoutError:
                 proc.kill()
                 await proc.wait()
-                log_widget.update("[bold red]⏱ 执行超时 (>30s)[/bold red]")
+                log_widget.update(f"[bold red]{_t('exec.timeout')}[/bold red]")
                 return
             finally:
                 self._running_proc = None
@@ -1229,15 +1229,15 @@ class JitapApp(App):
         """中断正在执行的子进程。"""
         proc = self._running_proc
         if proc is None or proc.returncode is not None:
-            self.notify("没有正在执行的脚本", timeout=2)
+            self.notify(_t("exec.not_running"), timeout=2)
             return
         try:
             proc.kill()
             await proc.wait()
             self.query_one("#exec-log", Static).update("[bold yellow]⏹ 已被用户中断[/bold yellow]")
-            self.notify("已中断脚本执行", timeout=2)
+            self.notify(_t("exec.aborted"), timeout=2)
         except Exception as e:
-            self.notify(f"中断失败：{e}", severity="error", timeout=3)
+            self.notify(_t("exec.abort_fail", err=e), severity="error", timeout=3)
 
     def _save_exec_log(self, script, out_text: str, err_text: str, returncode: int) -> None:
         """把执行结果落到 用户数据目录下的 exec.log。自动轮转。"""
@@ -1271,7 +1271,7 @@ class JitapApp(App):
             except Exception:
                 pass
         except Exception as e:
-            self.notify(f"写日志失败: {e}", severity="warning", timeout=2)
+            self.notify(_t("exec.log.fail", err=e), severity="warning", timeout=2)
 
     @staticmethod
     def _rotate_exec_log(log_path, keep: int = 3) -> None:
@@ -1311,12 +1311,12 @@ class JitapApp(App):
             tmp_path = f.name
         editor = os.environ.get("EDITOR") or ("notepad" if os.name == "nt" else "nano")
         subprocess.Popen([editor, tmp_path], shell=False)
-        self.notify("✏️ 已在编辑器打开，编辑保存后将自动更新历史", timeout=3)
+        self.notify(_t("edit.opened"), timeout=3)
 
     async def _action_save_to_history(self) -> None:
         """把当前 REVIEW 阶段的脚本保存到历史（如果是 AI 生成的）。"""
         if self.selected_script is None or not self.selected_script.is_new:
-            self.notify("该脚本已在历史中，无需保存", timeout=2)
+            self.notify(_t("save.already"), timeout=2)
             return
         try:
             from Memory.script import save
@@ -1345,9 +1345,9 @@ class JitapApp(App):
                 is_new=False,
             )
             self._render_code(self.selected_script)
-            self.notify(f"✅ 已保存到历史：{saved.title}", timeout=3)
+            self.notify(_t("save.done", title=saved.title), timeout=3)
         except Exception as e:
-            self.notify(f"保存失败：{e}", severity="error", timeout=3)
+            self.notify(_t("save.fail", err=e), severity="error", timeout=3)
 
     # ======================== 阶段切换 ========================
 

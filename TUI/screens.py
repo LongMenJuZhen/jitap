@@ -15,6 +15,7 @@ from rich.panel import Panel
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
+from i18n import t as _t
 from textual.widgets import Button, Input, Label, ListItem, ListView, Static
 
 
@@ -70,14 +71,14 @@ class HotkeyModal(ModalScreen[Optional[str]]):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="hotkey-modal"):
-            yield Static("💡 脚本使用频繁", id="hotkey-title")
-            yield Static(f"「{self.script_title}」已被使用 {self.use_count} 次。为它设置一个快捷键，下次敲几个字母就能直接调用。", id="hotkey-desc")
-            yield Static(f"建议：[b]{self.proposed}[/b]（可改）")
-            yield Input(value=self.proposed, id="hotkey-input", placeholder="快捷键")
+            yield Static(_t("hotkey.title"), id="hotkey-title")
+            yield Static(_t("hotkey.body", title=self.script_title, count=self.use_count), id="hotkey-desc")
+            yield Static(_t("hotkey.suggest", suggested=self.proposed))
+            yield Input(value=self.proposed, id="hotkey-input", placeholder=_t("hotkey.placeholder"))
             with Horizontal(id="hotkey-buttons"):
-                yield Button("✅ 确认 [Enter]", id="hk-ok", variant="success")
-                yield Button("⏭ 跳过", id="hk-skip")
-                yield Button("🚪 以后再说", id="hk-later")
+                yield Button(_t("hotkey.ok"), id="hk-ok", variant="success")
+                yield Button(_t("hotkey.skip"), id="hk-skip")
+                yield Button(_t("hotkey.later"), id="hk-later")
 
     def on_mount(self) -> None:
         self.query_one("#hotkey-input", Input).focus()
@@ -145,19 +146,19 @@ class WelcomeModal(ModalScreen[None]):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="welcome-modal"):
-            yield Static("👋 欢迎使用 jitap", id="welcome-title")
+            yield Static(_t("welcome.title"), id="welcome-title")
             with Vertical(id="welcome-body"):
-                yield Static("在下方输入框用中文描述要做的事，AI 会帮你写脚本。")
+                yield Static(_t("welcome.body1"))
                 yield Static("")
                 yield Static("📚 脚本会自动保存到历史库；用得多了会弹出快捷键建议。")
-                yield Static("🔖 设了快捷键的脚本敲几个字母就能直接调出。")
+                yield Static(_t("welcome.body3"))
                 yield Static("")
-                yield Static("基本键位：")
-                yield Static("  ↑/↓ 选候选    Enter 确认    Y 执行    E 编辑    S 保存")
-                yield Static("  Ctrl+B 浏览器    Ctrl+Q 退出    ? 帮助    / 命令")
-            yield Static("（这个弹窗只显示一次。下次直接输入就行）", id="welcome-hint")
+                yield Static(_t("welcome.shortcuts_title"))
+                yield Static(_t("welcome.shortcut_line"))
+                yield Static(_t("welcome.shortcut_line2"))
+            yield Static(_t("welcome.hint"), id="welcome-hint")
             with Horizontal():
-                yield Button("🚪 好的，开始 [Enter]", id="welcome-ok", variant="success")
+                yield Button(_t("welcome.ok"), id="welcome-ok", variant="success")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         if event.button.id == "welcome-ok":
@@ -389,8 +390,8 @@ class ConfirmScreen(ModalScreen[bool]):
         with Vertical(id="confirm-container"):
             yield Static(self.message)
             with Horizontal():
-                yield Button("✅ 确认", id="cf-yes", variant="success")
-                yield Button("❌ 取消", id="cf-no")
+                yield Button(_t("common.ok"), id="cf-yes", variant="success")
+                yield Button(_t("common.no"), id="cf-no")
 
     def on_button_pressed(self, event: Button.Pressed) -> None:
         self.dismiss(event.button.id == "cf-yes")
