@@ -252,3 +252,20 @@ def test_delete_by_title(tmp_data_dir):
     assert remaining[0].title == "Word 转 PDF"
     # 边界
     assert script.delete_by_title("") == []
+
+
+
+def test_propose_hotkey_compact_skips_fillers():
+    """compact 模式应跳过常见连接词（的/了/把/...）。"""
+    from Memory.script import propose_hotkey
+    # 跳过 "的"
+    assert propose_hotkey("的图片缩放", compact=True) == "图片缩放"
+    # 跳过 "把"
+    assert propose_hotkey("把代码格式化", compact=True) == "代码格式化"[:4]
+    # 无 filler 时跟旧模式不同：取前 4 字而非 2 字
+    long = "列出当前目录"  # 6 字
+    compact_result = propose_hotkey(long, compact=True)
+    assert len(compact_result) == 4
+    # 默认 compact=False 保持向后兼容
+    assert propose_hotkey("图片缩放") == "图片"  # 老行为
+    assert propose_hotkey("图片缩放", compact=False) == "图片"

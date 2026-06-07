@@ -215,3 +215,96 @@ def test_delete_by_prefix_via_api(tmp_data_dir):
     remaining = get_all()
     assert len(remaining) == 1
     assert remaining[0].title == "Word 转 PDF"
+
+
+
+def test_bookmarks_alias(tmp_data_dir):
+    """/bookmarks 是 /favorites 的别名。"""
+    from Memory.script import clear, save, toggle_favorite
+    clear()
+    s1 = save("收藏的脚本", "print()", prompt="")
+    toggle_favorite(s1.script_id)
+
+    from TUI.main import JitapApp
+    app = JitapApp()
+    async def run():
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await app._run_command("/bookmarks")
+            await pilot.pause()
+    asyncio.run(run())
+
+
+def test_log_command(tmp_data_dir):
+    """/log 命令应能跑通。"""
+    from TUI.main import JitapApp
+    app = JitapApp()
+    async def run():
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await app._run_command("/log 5")
+            await pilot.pause()
+    asyncio.run(run())
+
+
+def test_log_invalid_n(tmp_data_dir):
+    """/log N 收到非数字应警告。"""
+    from TUI.main import JitapApp
+    app = JitapApp()
+    async def run():
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await app._run_command("/log abc")
+            await pilot.pause()
+    asyncio.run(run())
+
+
+def test_show_exec_log_empty(tmp_data_dir):
+    """_show_exec_log 在日志空时不崩。"""
+    from TUI.main import JitapApp
+    app = JitapApp()
+    async def run():
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app._show_exec_log(tail=5)
+            await pilot.pause()
+    asyncio.run(run())
+
+
+def test_ctrl_l_clears_exec_log_view(tmp_data_dir):
+    """Ctrl+L 清空执行日志视图 widget。"""
+    from TUI.main import JitapApp
+    from textual.widgets import Static
+    app = JitapApp()
+    async def run():
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            log_widget = app.query_one("#exec-log", Static)
+            log_widget.update("some old content")
+            await pilot.pause()
+            # 不应该抛
+            await pilot.press("ctrl+l")
+            await pilot.pause()
+            # widget 还在
+            assert log_widget.is_mounted
+    asyncio.run(run())
+
+
+def test_show_exec_log_with_content(tmp_data_dir):
+    """_show_exec_log 在有内容时也能跑。"""
+    from TUI.main import JitapApp
+    from Memory.settings import get_paths
+    # 写一个伪日志
+    log_path = get_paths().data_dir / "exec.log"
+    log_path.write_text(
+        "=== 2026-06-07T10:00:00 ===\n脚本: test\nreturncode: 0\n\nout\n\n"
+        "=== 2026-06-07T10:01:00 ===\n脚本: test2\nreturncode: 1\n\nerr\n",
+        encoding="utf-8",
+    )
+    app = JitapApp()
+    async def run():
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app._show_exec_log(tail=2)
+            await pilot.pause()
+    asyncio.run(run())

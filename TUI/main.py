@@ -510,6 +510,16 @@ class JitapApp(App):
             event.stop()
             return
 
+        # Ctrl+L：清空执行日志视图
+        if event.key == "ctrl+l":
+            try:
+                self.query_one("#exec-log", Static).update("")
+                self.notify("已清空执行日志视图（exec.log 文件未动）", timeout=2)
+            except Exception:
+                pass
+            event.stop()
+            return
+
         # Ctrl+C：EXEC 阶段中断脚本，否则按 Textual 默认
         if event.key == "ctrl+c" and self.phase is Phase.EXEC:
             asyncio.create_task(self._abort_running())
@@ -608,7 +618,8 @@ class JitapApp(App):
                         hk = f" [{s.hotkey}]" if s.hotkey else ""
                         lines.append(f"  {s.title}{hk}  ({s.last_used_at.split('T')[0]})")
                     self.notify(chr(10).join(lines), timeout=5)
-            elif name in ("fav", "favorites", "f"):
+            elif name in ("fav", "favorites", "f", "bookmarks", "bm"):
+                # /bookmarks = /fav 别名
                 favs = get_favorites()
                 if not favs:
                     self.notify("（暂无收藏脚本，按 Ctrl+B 在浏览器里按 F 收藏）", timeout=3)
@@ -784,16 +795,15 @@ class JitapApp(App):
                 except Exception as e:
                     self.notify(f"导入失败: {e}", severity="error", timeout=3)
             elif name == "history":
-                # 读最近的执行日志
-                from Memory.settings import get_paths
-                log_path = get_paths().data_dir / "exec.log"
-                if not log_path.exists():
-                    self.notify("（执行日志为空）", timeout=2)
+                self._show_exec_log(tail=30)
+            elif name == "log":
+                # /log <N> 显示最近 N 条 (默认 20)
+                try:
+                    n = int(arg) if arg else 20
+                except ValueError:
+                    self.notify(f"用法: /log [N]，N 必须是数字（你写的: {arg}）", severity="warning", timeout=2)
                     return
-                lines = log_path.read_text(encoding="utf-8").splitlines()
-                # 只看最近几条
-                head = lines[-30:] if len(lines) > 30 else lines
-                self.notify(chr(10).join(head), timeout=6)
+                self._show_exec_log(tail=n)
             elif name == "rename":
                 if not self.selected_script:
                     self.notify("请先选个脚本（从候选或 Ctrl+B）", severity="warning", timeout=3)
@@ -893,13 +903,29 @@ class JitapApp(App):
         except Exception as e:
             self.notify(f"命令执行失败: {e}", severity="error", timeout=3)
 
+    def _show_exec_log(self, tail: int = 30) -> None:
+        """显示执行日志的最近 tail 条。"""
+        from Memory.settings import get_paths
+        log_path = get_paths().data_dir / "exec.log"
+        if not log_path.exists():
+            self.notify("（执行日志为空）", timeout=2)
+            return
+        try:
+            text = log_path.read_text(encoding="utf-8")
+            chunks = [c.strip() for c in text.split("===") if c.strip()]
+            head = chunks[-tail:] if len(chunks) > tail else chunks
+            out = "\n".join(f"=== {c}" for c in head)
+            self.notify(out, timeout=8)
+        except Exception as e:
+            self.notify(f"读日志失败: {e}", severity="error", timeout=3)
+
     def _show_command_help(self) -> None:
         lines = [
             "📋 斜杠命令：",
             "  /list       打开脚本浏览器（也可 Ctrl+B）",
             "  /find <词>  在标题/描述中搜索（-c 搜代码）",
             "  /recent     最近用过的 10 个",
-            "  /favorites  收藏的脚本",
+            "  /favorites  收藏的脚本（也 /bookmarks）",
             "  /top        最常用 Top 10",
             "  /stats      统计信息",
             "  /run <键>   按快捷键直接执行",
@@ -909,7 +935,7 @@ class JitapApp(App):
             "  /docs       显示 README 头部",
             "  /clear      清空输入框",
             "  /seed       重新注入预制脚本（会先清空）",
-            "  /history    最近 30 条执行日志",
+            "  /history    最近 30 条执行日志（/log N 也行）",
             "  /version    显示版本",
             "  /about      显示信息",
             "  /theme      切换亮/暗",

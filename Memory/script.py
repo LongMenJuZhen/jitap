@@ -326,12 +326,22 @@ def update_code(script_id: str, new_code: str) -> bool:
 
 # ======================== Hotkey / 收藏 ========================
 
-def propose_hotkey(title: str, max_len: int = 4) -> str:
+_CHINESE_FILLERS = frozenset(("的", "了", "把", "被", "用", "在", "和", "与", "或", "之", "是", "我", "你", "他", "她", "它", "这", "那", "一个", "一些"))
+
+
+def _chinese_chars(s: str) -> list[str]:
+    """从字符串中提取所有汉字（按字返回）。"""
+    return [c for c in s if "\u4e00" <= c <= "\u9fff"]
+
+
+def propose_hotkey(title: str, max_len: int = 4, compact: bool = False) -> str:
     """从脚本标题自动生成候选快捷键。
 
     规则：
     - 空白分隔的多 token：取每个 token 的首字符
-    - 单 token：取前 2 个字符
+    - 单 token：
+        compact=False: 取前 2 个字符（向后兼容）
+        compact=True:  跳过常见连接词（的/了/把/...），再按字取首
     - 总长不超过 max_len，统一小写，去掉非字母数字
     """
     title = (title or "").strip()
@@ -341,7 +351,14 @@ def propose_hotkey(title: str, max_len: int = 4) -> str:
     if len(parts) > 1:
         raw = "".join(p[0] for p in parts if p)
     else:
-        raw = parts[0][:2]
+        if compact:
+            chars = _chinese_chars(parts[0])
+            filtered = [c for c in chars if c not in _CHINESE_FILLERS]
+            if not filtered:
+                filtered = chars
+            raw = "".join(filtered[:max_len])
+        else:
+            raw = parts[0][:2]
     cleaned = re.sub(r"[^a-z0-9\u4e00-\u9fff]", "", raw.lower())
     return cleaned[:max_len]
 
