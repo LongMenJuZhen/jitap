@@ -712,7 +712,8 @@ class JitapApp(App):
                 lines.append(f"  脚本库:  {stats['total']} 个 ({stats['favorited']} 收藏, {stats['with_hotkey']} 快捷键)")
                 self.notify(chr(10).join(lines), timeout=8)
             elif name in ("version", "v"):
-                self.notify("📦 jitap 0.1.0  (TUI 脚本生成与沙盒)", timeout=3)
+                from jitap_version import get_version
+                self.notify(f"📦 jitap {get_version()}  (TUI 脚本生成与沙盒)", timeout=3)
             elif name in ("about", "info"):
                 self.notify(
                     chr(10).join([

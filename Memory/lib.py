@@ -9,12 +9,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 from pathlib import Path
 from urllib.request import Request, urlopen
 
 from langchain_core.documents import Document
 from Memory.vector_store import VectorStore, get_vector_store
+
+logger = logging.getLogger(__name__)
 
 
 # ======================== PyPI 工具函数 ========================
@@ -24,13 +27,13 @@ def _fetch_pypi_json(package_name: str) -> dict | None:
     url = f"https://pypi.org/pypi/{package_name}/json"
     req = Request(
         url,
-        headers={"User-Agent": "jita/0.1.0 (+https://github.com/LongMenJuZhen/jita)"},
+        headers={"User-Agent": "jitap/0.2.0 (+https://github.com/jitap/jitap)"},
     )
     try:
         with urlopen(req, timeout=30) as resp:
             return json.loads(resp.read().decode("utf-8"))
     except Exception as e:
-        print(f"[!] 获取 {package_name} 的 PyPI 数据失败: {e}")
+        logger.warning("获取 %s 的 PyPI 数据失败: %s", package_name, e)
         return None
 
 
@@ -53,7 +56,7 @@ def _extract_readme(info: dict) -> str | None:
             if markdown and len(markdown.strip()) > 10:
                 return markdown.strip()
         except Exception as e:
-            print(f"[!] docling HTML->MD 转换失败，fallback 到纯文本: {e}")
+            logger.warning("docling HTML->MD 转换失败，fallback 到纯文本: %s", e)
         # fallback: 去掉 HTML 标签
         text = re.sub(r"<[^>]+>", "", description)
         return text.strip()
@@ -100,12 +103,12 @@ class LibMemory:
         # 删除配置里没有的包
         to_delete = db_pkgs - config_pkgs
         if to_delete:
-            print(f"[*] 删除不再关注的包: {to_delete}")
+            logger.info("删除不再关注的包: %s", to_delete)
             self.vdb.delete(ids=list(to_delete))
 
         # 处理每个配置的包
         for pkg in config_pkgs:
-            print(f"[*] 处理包: {pkg}")
+            logger.info("处理包: %s", pkg)
             data = _fetch_pypi_json(pkg)
             if not data:
                 continue
@@ -115,7 +118,7 @@ class LibMemory:
             readme = _extract_readme(info)
 
             if not readme:
-                print(f"[!] {pkg}: 未找到 README，跳过")
+                logger.warning("%s: 未找到 README，跳过", pkg)
                 continue
 
             current_hash = _package_readme_hash(readme)
@@ -127,9 +130,9 @@ class LibMemory:
                 old_version = meta.get("version", "")
                 old_hash = meta.get("readme_hash", "")
                 if version == old_version and current_hash == old_hash:
-                    print(f"[*] {pkg}: 版本和 README 未变更，跳过")
+                    logger.info("%s: 版本和 README 未变更，跳过", pkg)
                     continue
-                print(f"[*] {pkg}: 检测到更新 (v{old_version} -> v{version})")
+                logger.info("%s: 检测到更新 (v%s -> v%s)", pkg, old_version, version)
                 self.vdb.delete(ids=[pkg])
 
             # 构建 Document 并写入
@@ -148,7 +151,7 @@ class LibMemory:
             )
             self.vdb.add_documents([doc], ids=[pkg])
             action = "更新" if existing["ids"] else "新增"
-            print(f"[+] {pkg}: {action}完成 (v{version})")
+            logger.info("%s: %s完成 (v%s)", pkg, action, version)
 
     def get_lib_memory(self, query: str, top_k: int = 5) -> list[Document]:
         """根据用户查询做语义匹配，返回最相关的包 README 文档。"""
