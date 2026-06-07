@@ -295,6 +295,8 @@ class JitapApp(App):
         threading.Thread(target=self._check_ollama_bg, daemon=True).start()
         # 3) seed 预制脚本（仅首次）
         self._seed_scripts()
+        # 3.5) 同步脚本数到状态条
+        self.set_timer(0.1, self._refresh_status_scripts_count)
         # 4) 弹 hotkey 建议（异步，不阻塞首帧）
         self.set_timer(0.3, self._ask_hotkeys)
 
@@ -328,6 +330,18 @@ class JitapApp(App):
                 self.notify(f"已注入 {n} 个预制脚本到历史库", timeout=3)
         except Exception as e:
             self.notify(f"注入预制脚本失败：{e}", severity="warning", timeout=3)
+
+    def _refresh_status_scripts_count(self) -> None:
+        """后台线程：拿脚本总数更新到状态栏。"""
+        def _bg() -> None:
+            try:
+                from Memory.script import get_all
+                n = len(get_all())
+                self._safe_update_status(scripts=f"{n} 📚")
+            except Exception:
+                pass
+        import threading
+        threading.Thread(target=_bg, daemon=True).start()
 
     def _ask_hotkeys(self) -> None:
         """弹第一个 hotkey 建议（若没有就什么都不做）。"""
@@ -424,8 +438,14 @@ class JitapApp(App):
         list_view.clear()
         for script in candidates[:5]:
             hotkey_badge = f" 🔖[b]{script.hotkey}[/b]" if script.hotkey else ""
-            fav = "⭐" if script.favorited else "📜"
-            label = f"{fav} {script.title}{hotkey_badge}  │  {script.description[:35]}"
+            # 标签优先级：收藏 > 热门 (use_count>=3) > 普通
+            if script.favorited:
+                tag = "⭐"
+            elif script.use_count >= 3:
+                tag = "🔥"
+            else:
+                tag = "📜"
+            label = f"{tag} {script.title}{hotkey_badge}  │  {script.description[:35]}"
             list_view.append(ListItem(Label(label)))
         list_view.append(ListItem(Label("🤖 叫 AI 写个新的...")))
         if list_view.children:
@@ -778,6 +798,75 @@ class JitapApp(App):
                         self.notify("重命名失败", severity="error", timeout=2)
                 except Exception as e:
                     self.notify(f"重命名失败: {e}", severity="error", timeout=3)
+            elif name == "clean":
+                from Memory.settings import get_paths
+                from pathlib import Path
+                log_path = get_paths().data_dir / "exec.log"
+                if not log_path.exists():
+                    self.notify("exec.log 不存在", timeout=2)
+                    return
+                size_kb = log_path.stat().st_size / 1024
+                def _on_confirm(yes: bool | None) -> None:
+                    if yes:
+                        try:
+                            log_path.unlink()
+                            self.notify(f"已清空 exec.log（{size_kb:.1f} KB）", timeout=2)
+                        except Exception as e:
+                            self.notify(f"清空失败: {e}", severity="error", timeout=3)
+                    else:
+                        self.notify("已取消", timeout=1)
+                self.push_screen(ConfirmScreen(f"清空 exec.log（{size_kb:.1f} KB）？"), _on_confirm)
+            elif name == "delete":
+                from Memory.script import find_by_title
+                from Memory.script import get_by_hotkey
+                from Memory.script import remove
+                if not arg:
+                    self.notify("用法: /delete <标题前缀或快捷键>", severity="warning", timeout=2)
+                    return
+                direct = get_by_hotkey(arg)
+                targets = [direct] if direct else find_by_title(arg, limit=5)
+                if not targets:
+                    self.notify(f"没找到匹配「{arg}」的脚本", severity="warning", timeout=2)
+                    return
+                titles = "、".join(s.title for s in targets)
+                def _on_confirm(yes: bool | None) -> None:
+                    if yes:
+                        try:
+                            for s2 in targets:
+                                remove(s2.script_id)
+                            self.notify(f"已删除 {len(targets)} 个脚本：{titles}", timeout=3)
+                        except Exception as e:
+                            self.notify(f"删除失败: {e}", severity="error", timeout=3)
+                    else:
+                        self.notify("已取消", timeout=1)
+                self.push_screen(
+                    ConfirmScreen(f"删除 {len(targets)} 个脚本？\n{titles}"),
+                    _on_confirm,
+                )
+            elif name == "top":
+                from Memory.script import get_top
+                top = get_top(limit=10)
+                if not top:
+                    self.notify("（暂无脚本）", timeout=2)
+                else:
+                    lines2 = ["🏆 最常用脚本："]
+                    for i, s2 in enumerate(top, 1):
+                        hk = f" [{s2.hotkey}]" if s2.hotkey else ""
+                        star = "⭐" if s2.favorited else "  "
+                        lines2.append(f"  {i:2}. {star} {s2.title}{hk}  (用了 {s2.use_count} 次)")
+                    self.notify(chr(10).join(lines2), timeout=6)
+            elif name == "docs":
+                from pathlib import Path
+                readme = Path(__file__).parent.parent / "README.md"
+                if not readme.exists():
+                    self.notify("README.md 不存在", severity="warning", timeout=2)
+                    return
+                try:
+                    text = readme.read_text(encoding="utf-8")
+                    lines2 = text.splitlines()[:30]
+                    self.notify(chr(10).join(lines2), timeout=8)
+                except Exception as e:
+                    self.notify(f"读 README 失败: {e}", severity="error", timeout=3)
             else:
                 self.notify(
                     f"未知命令: /{name}（输入 /help 查看）",
@@ -790,16 +879,26 @@ class JitapApp(App):
         lines = [
             "📋 斜杠命令：",
             "  /list       打开脚本浏览器（也可 Ctrl+B）",
-            "  /find <词>  在标题/描述中搜索",
+            "  /find <词>  在标题/描述中搜索（-c 搜代码）",
             "  /recent     最近用过的 10 个",
             "  /favorites  收藏的脚本",
+            "  /top        最常用 Top 10",
             "  /stats      统计信息",
             "  /run <键>   按快捷键直接执行",
+            "  /delete <名>  按标题前缀或快捷键删除（要确认）",
+            "  /rename <新名>  重命名当前选中的脚本",
+            "  /clean      清空 exec.log（要确认）",
+            "  /docs       显示 README 头部",
             "  /clear      清空输入框",
             "  /seed       重新注入预制脚本（会先清空）",
+            "  /history    最近 30 条执行日志",
+            "  /version    显示版本",
+            "  /about      显示信息",
+            "  /theme      切换亮/暗",
+            "  /diag       健康检查",
             "  /help       本帮助",
         ]
-        self.notify(chr(10).join(lines), timeout=6)
+        self.notify(chr(10).join(lines), timeout=8)
 
     def _open_scripts_browser(self) -> None:
         """打开脚本浏览器，选取后回到 REVIEW 阶段。"""

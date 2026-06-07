@@ -145,6 +145,38 @@ def get_hotkey_candidates(threshold: int = 3, limit: int = 9) -> list[Script]:
     return candidates[:limit]
 
 
+def get_top(limit: int = 10) -> list[Script]:
+    """返回 use_count 最高的脚本（>0 的优先；=0 的按 created_at 倒序补齐）。"""
+    scripts = get_all()
+    used = [s for s in scripts if s.use_count > 0]
+    unused = [s for s in scripts if s.use_count == 0]
+    used.sort(key=lambda s: s.use_count, reverse=True)
+    unused.sort(key=lambda s: s.created_at, reverse=True)
+    return (used + unused)[:limit]
+
+
+def find_by_title(prefix: str, limit: int = 5) -> list[Script]:
+    """按标题前缀模糊匹配（大小写不敏感），返回前 N 个。"""
+    p = (prefix or "").strip().lower()
+    if not p:
+        return []
+    matches = [s for s in get_all() if s.title.lower().startswith(p)]
+    # 收藏 + use_count 高的排前
+    matches.sort(key=lambda s: (s.favorited, s.use_count), reverse=True)
+    return matches[:limit]
+
+
+def delete_by_title(prefix: str) -> list[Script]:
+    """按标题前缀删除（大小写不敏感，匹配多个就全删）。返回被删的脚本列表。"""
+    p = (prefix or "").strip().lower()
+    if not p:
+        return []
+    targets = [s for s in get_all() if s.title.lower().startswith(p)]
+    for s in targets:
+        remove(s.script_id)
+    return targets
+
+
 def get_related(query: str) -> list[Script]:
     """
     根据用户 prompt 检索相关脚本。

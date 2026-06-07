@@ -198,3 +198,57 @@ def test_script_dataclass_new_fields():
     assert s.hotkey == "hk"
     assert s.favorited is True
     assert s.last_used_at == "2026-01-01"
+
+
+
+def test_get_top_orders_by_use_count(tmp_data_dir):
+    """get_top 应按 use_count 降序，0-use 的按 created_at 降序。"""
+    from Memory import script
+    script.clear()
+    s_low = script.save("a_low", "print(1)", prompt="x")
+    s_mid = script.save("b_mid", "print(2)", prompt="y")
+    s_high = script.save("c_high", "print(3)", prompt="z")
+    for _ in range(5):
+        script.increment_use(s_high.script_id)
+    for _ in range(2):
+        script.increment_use(s_mid.script_id)
+    # s_low 不动，use_count=0
+    top = script.get_top(limit=10)
+    titles = [s.title for s in top]
+    assert titles[0] == "c_high"
+    assert titles[1] == "b_mid"
+    assert titles[2] == "a_low"
+
+
+def test_find_by_title_prefix(tmp_data_dir):
+    """find_by_title 大小写不敏感，按前缀匹配。"""
+    from Memory import script
+    script.clear()
+    script.save("Hello World", "print()", prompt="")
+    script.save("Hello Python", "print()", prompt="")
+    script.save("Goodbye", "print()", prompt="")
+    found = script.find_by_title("hello", limit=5)
+    assert len(found) == 2
+    assert all("hello" in s.title.lower() for s in found)
+    # 边界：没匹配
+    assert script.find_by_title("zzz") == []
+    # 边界：空字符串
+    assert script.find_by_title("") == []
+
+
+def test_delete_by_title(tmp_data_dir):
+    """delete_by_title 按前缀删除，返回被删的列表。"""
+    from Memory import script
+    script.clear()
+    script.save("PDF 合并", "print()", prompt="")
+    script.save("PDF 拆分", "print()", prompt="")
+    script.save("Word 转 PDF", "print()", prompt="")
+    deleted = script.delete_by_title("PDF")
+    assert len(deleted) == 2
+    assert {s.title for s in deleted} == {"PDF 合并", "PDF 拆分"}
+    # 剩下的
+    remaining = script.get_all()
+    assert len(remaining) == 1
+    assert remaining[0].title == "Word 转 PDF"
+    # 边界
+    assert script.delete_by_title("") == []

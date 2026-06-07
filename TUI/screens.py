@@ -329,6 +329,12 @@ class StatusBar(Static):
         self.phase_text = "INPUT"
         self.agent_text = "⏳ agent"
         self.ollama_text = "… ollama"
+        self.scripts_text = "0 📚"
+
+    def update_scripts_count(self, n: int) -> None:
+        """更新脚本数显示。"""
+        self.scripts_text = f"{n} 📚"
+        self.refresh_text()
 
     def update_state(
         self,
@@ -345,7 +351,7 @@ class StatusBar(Static):
         self.refresh_text()
 
     def refresh_text(self) -> None:
-        text = f"[{self.phase_text:>7}] │ {self.agent_text:<14} │ {self.ollama_text}"
+        text = f"[{self.phase_text:>7}] │ {self.agent_text:<14} │ {self.ollama_text:<22} │ {self.scripts_text}"
         self.update(text)
 
 

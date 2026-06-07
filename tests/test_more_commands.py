@@ -93,3 +93,125 @@ def test_rename_via_metadata(tmp_data_dir):
     s = save("old", "x")
     assert _patch_metadata(s.script_id, {"title": "newname"})
     assert get(s.script_id).title == "newname"
+
+
+
+async def _run_command_with_seed(scripts_to_seed):
+    """seed 一批脚本后跑命令。"""
+    from Memory.script import save
+    for title, code in scripts_to_seed:
+        save(title, code, prompt=title)
+    from TUI.main import JitapApp
+    app = JitapApp()
+    async with app.run_test() as pilot:
+        await pilot.pause()
+        await app._run_command(scripts_to_seed[-1][2] if False else "/stats")  # placeholder
+        await pilot.pause()
+    return app
+
+
+def test_top_command(tmp_data_dir):
+    """/top 列出最常用脚本。"""
+    from Memory.script import clear, save, increment_use
+    clear()
+    s1 = save("热门脚本", "print(1)", prompt="hot")
+    s2 = save("冷门脚本", "print(2)", prompt="cold")
+    for _ in range(3):
+        increment_use(s1.script_id)
+
+    from TUI.main import JitapApp
+    app = JitapApp()
+    async def run():
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await app._run_command("/top")
+            await pilot.pause()
+    asyncio.run(run())
+    # 至少 notify 被调过；这里只保证不崩
+
+
+def test_docs_command(tmp_data_dir):
+    """/docs 读 README 头部。"""
+    from TUI.main import JitapApp
+    app = JitapApp()
+    async def run():
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await app._run_command("/docs")
+            await pilot.pause()
+    asyncio.run(run())
+
+
+def test_clean_command_no_log(tmp_data_dir):
+    """/clean 在没有 exec.log 时不崩。"""
+    from TUI.main import JitapApp
+    app = JitapApp()
+    async def run():
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await app._run_command("/clean")
+            await pilot.pause()
+    asyncio.run(run())
+
+
+def test_delete_unknown(tmp_data_dir):
+    """/delete 没匹配时不崩。"""
+    from Memory.script import clear
+    clear()
+    from TUI.main import JitapApp
+    app = JitapApp()
+    async def run():
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await app._run_command("/delete 不存在的脚本")
+            await pilot.pause()
+    asyncio.run(run())
+
+
+def test_delete_command_via_run(tmp_data_dir):
+    """/delete 走 push_screen 二次确认；测试只验证不崩。"""
+    from Memory.script import clear, save
+    clear()
+    save("PDF 合并", "print()", prompt="")
+    from TUI.main import JitapApp
+    app = JitapApp()
+    async def run():
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await app._run_command("/delete PDF")
+            await pilot.pause()
+            # 关掉 confirm 弹窗
+            try:
+                await pilot.click("#cf-no")
+                await pilot.pause()
+            except Exception:
+                pass
+    asyncio.run(run())
+    # 取消的话脚本还在
+    from Memory.script import get_all
+    assert len(get_all()) == 1
+
+
+def test_delete_by_prefix_via_api(tmp_data_dir):
+    """/delete 走 push_screen 二次确认；点确认后真删。"""
+    from Memory.script import clear, save
+    clear()
+    save("PDF 合并", "print()", prompt="")
+    save("PDF 拆分", "print()", prompt="")
+    save("Word 转 PDF", "print()", prompt="")
+
+    from TUI.main import JitapApp
+    app = JitapApp()
+    async def run():
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await app._run_command("/delete PDF")
+            await pilot.pause()
+            # 点 ✅ 确认
+            await pilot.click("#cf-yes")
+            await pilot.pause()
+    asyncio.run(run())
+    from Memory.script import get_all
+    remaining = get_all()
+    assert len(remaining) == 1
+    assert remaining[0].title == "Word 转 PDF"
