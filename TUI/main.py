@@ -37,7 +37,15 @@ from textual.reactive import reactive
 from textual.widgets import Button, Input, Label, ListItem, ListView, Static
 
 from Agent.main import Agent, ScriptResult
-from TUI.screens import ConfirmScreen, HotkeyModal, ScriptsBrowserScreen, StatusBar
+from TUI.screens import (
+    ConfirmScreen,
+    HotkeyModal,
+    ScriptsBrowserScreen,
+    StatusBar,
+    WelcomeModal,
+    mark_welcome_shown,
+    should_show_welcome,
+)
 
 
 
@@ -297,7 +305,9 @@ class JitapApp(App):
         self._seed_scripts()
         # 3.5) 同步脚本数到状态条
         self.set_timer(0.1, self._refresh_status_scripts_count)
-        # 4) 弹 hotkey 建议（异步，不阻塞首帧）
+        # 4) 弹欢迎弹窗（仅首次）
+        self.set_timer(0.5, self._maybe_show_welcome)
+        # 6) 弹 hotkey 建议（异步，不阻塞首帧）
         self.set_timer(0.3, self._ask_hotkeys)
 
     def _warmup_agent(self) -> None:
@@ -342,6 +352,13 @@ class JitapApp(App):
                 pass
         import threading
         threading.Thread(target=_bg, daemon=True).start()
+
+    def _maybe_show_welcome(self) -> None:
+        """首次启动弹欢迎弹窗。"""
+        if not should_show_welcome():
+            return
+        mark_welcome_shown()
+        self.push_screen(WelcomeModal())
 
     def _ask_hotkeys(self) -> None:
         """弹第一个 hotkey 建议（若没有就什么都不做）。"""
@@ -1122,12 +1139,15 @@ class JitapApp(App):
             self.notify(f"中断失败：{e}", severity="error", timeout=3)
 
     def _save_exec_log(self, script, out_text: str, err_text: str, returncode: int) -> None:
-        """把执行结果落到 用户数据目录下的 exec.log。"""
+        """把执行结果落到 用户数据目录下的 exec.log。自动轮转。"""
         try:
             from datetime import datetime
             from Memory.settings import get_paths
             log_path = get_paths().data_dir / "exec.log"
             log_path.parent.mkdir(parents=True, exist_ok=True)
+            # 轮转检查：>1MB 或 >2000 行就 rotate
+            if log_path.exists() and log_path.stat().st_size > 1_048_576:
+                self._rotate_exec_log(log_path, keep=3)
             ts = datetime.now().isoformat(timespec="seconds")
             with open(log_path, "a", encoding="utf-8") as f:
                 f.write(f"\n=== {ts} ===\n")
@@ -1142,8 +1162,34 @@ class JitapApp(App):
                     f.write("\n--- stderr ---\n")
                     f.write(err_text)
                 f.write("\n")
+            # 行数兜底：>3000 行也 rotate
+            try:
+                line_count = sum(1 for _ in open(log_path, "r", encoding="utf-8", errors="replace"))
+                if line_count > 3000:
+                    self._rotate_exec_log(log_path, keep=3)
+            except Exception:
+                pass
         except Exception as e:
             self.notify(f"写日志失败: {e}", severity="warning", timeout=2)
+
+    @staticmethod
+    def _rotate_exec_log(log_path, keep: int = 3) -> None:
+        """滚动 exec.log: log -> log.1 -> log.2 -> ... 保留 keep 个。"""
+        try:
+            # 先删最老的
+            oldest = log_path.with_suffix(f".log.{keep}")
+            if oldest.exists():
+                oldest.unlink()
+            # 依次重命名
+            for i in range(keep - 1, 0, -1):
+                src = log_path.with_suffix(f".log.{i}")
+                dst = log_path.with_suffix(f".log.{i + 1}")
+                if src.exists():
+                    src.rename(dst)
+            # 当前的变 .1
+            log_path.rename(log_path.with_suffix(".log.1"))
+        except Exception:
+            pass
 
     @staticmethod
     def _decode_output(data: bytes) -> str:

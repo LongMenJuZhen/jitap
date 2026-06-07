@@ -5,6 +5,8 @@ TUI 中的弹窗 / 状态栏组件。
 """
 
 from __future__ import annotations
+import datetime
+from datetime import datetime
 
 import asyncio
 from typing import Optional
@@ -100,6 +102,89 @@ class HotkeyModal(ModalScreen[Optional[str]]):
         self.dismiss(None)
 
 
+
+
+# ======================== 欢迎弹窗 ========================
+
+
+class WelcomeModal(ModalScreen[None]):
+    """首次启动欢迎提示。只展示一次（用 <data_dir>/.welcome_shown 标记）。"""
+
+    BINDINGS = [
+        Binding("escape", "dismiss", "关闭", show=False),
+        Binding("enter", "dismiss", "关闭", show=False),
+    ]
+
+    DEFAULT_CSS = """
+    WelcomeModal {
+        align: center middle;
+    }
+    #welcome-modal {
+        width: 76;
+        height: auto;
+        border: thick $accent;
+        background: $surface;
+        padding: 1 2;
+    }
+    #welcome-title {
+        text-style: bold;
+        margin-bottom: 1;
+    }
+    #welcome-body {
+        margin-bottom: 1;
+    }
+    #welcome-body Label {
+        margin-bottom: 0;
+    }
+    #welcome-hint {
+        color: $text-muted;
+        text-style: dim;
+        margin-top: 1;
+    }
+    """
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="welcome-modal"):
+            yield Static("👋 欢迎使用 jitap", id="welcome-title")
+            with Vertical(id="welcome-body"):
+                yield Static("在下方输入框用中文描述要做的事，AI 会帮你写脚本。")
+                yield Static("")
+                yield Static("📚 脚本会自动保存到历史库；用得多了会弹出快捷键建议。")
+                yield Static("🔖 设了快捷键的脚本敲几个字母就能直接调出。")
+                yield Static("")
+                yield Static("基本键位：")
+                yield Static("  ↑/↓ 选候选    Enter 确认    Y 执行    E 编辑    S 保存")
+                yield Static("  Ctrl+B 浏览器    Ctrl+Q 退出    ? 帮助    / 命令")
+            yield Static("（这个弹窗只显示一次。下次直接输入就行）", id="welcome-hint")
+            with Horizontal():
+                yield Button("🚪 好的，开始 [Enter]", id="welcome-ok", variant="success")
+
+    def on_button_pressed(self, event: Button.Pressed) -> None:
+        if event.button.id == "welcome-ok":
+            self.dismiss(None)
+
+    def on_key(self, event) -> None:
+        if event.key in ("y", "n", "space"):
+            self.dismiss(None)
+            event.stop()
+
+
+def should_show_welcome() -> bool:
+    """是否应该展示欢迎弹窗。"""
+    from Memory.settings import get_paths
+    flag = get_paths().data_dir / ".welcome_shown"
+    return not flag.exists()
+
+
+def mark_welcome_shown() -> None:
+    """标记欢迎弹窗已展示。"""
+    from Memory.settings import get_paths
+    flag = get_paths().data_dir / ".welcome_shown"
+    try:
+        flag.parent.mkdir(parents=True, exist_ok=True)
+        flag.write_text(datetime.now().isoformat(), encoding="utf-8")
+    except Exception:
+        pass
 
 
 # ======================== 脚本浏览器 ========================
