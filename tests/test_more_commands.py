@@ -375,3 +375,69 @@ def test_untag_no_arg(tmp_data_dir):
             await app._run_command("/untag")
             await pilot.pause()
     asyncio.run(run())
+
+
+
+def test_dup_by_hotkey(tmp_data_dir):
+    """/dup 按快捷键复制。"""
+    from Memory.script import clear, save, set_hotkey, get_by_hotkey, get_all
+    clear()
+    s1 = save("PDF 提取", "print(1)", prompt="原 prompt")
+    set_hotkey(s1.script_id, "pdf")
+
+    from TUI.main import JitapApp
+    app = JitapApp()
+    async def run():
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await app._run_command("/dup pdf")
+            await pilot.pause()
+    asyncio.run(run())
+    scripts = get_all()
+    titles = {s.title for s in scripts}
+    assert "PDF 提取" in titles
+    assert "PDF 提取 (副本)" in titles
+
+
+def test_dup_by_title(tmp_data_dir):
+    """/dup 按标题复制。"""
+    from Memory.script import clear, save, get_all
+    clear()
+    save("Hello", "print()", prompt="")
+
+    from TUI.main import JitapApp
+    app = JitapApp()
+    async def run():
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await app._run_command("/dup Hello")
+            await pilot.pause()
+    asyncio.run(run())
+    # 应有 "Hello" 和 "Hello (副本)"
+    titles = [s.title for s in get_all() if s.title.startswith("Hello")]
+    assert "Hello" in titles
+    assert "Hello (副本)" in titles
+
+
+def test_dup_unknown(tmp_data_dir):
+    """/dup 没匹配时不崩。"""
+    from TUI.main import JitapApp
+    app = JitapApp()
+    async def run():
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await app._run_command("/dup 不存在")
+            await pilot.pause()
+    asyncio.run(run())
+
+
+def test_dup_no_arg(tmp_data_dir):
+    """/dup 不带参数应警告。"""
+    from TUI.main import JitapApp
+    app = JitapApp()
+    async def run():
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await app._run_command("/dup")
+            await pilot.pause()
+    asyncio.run(run())

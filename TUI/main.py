@@ -852,6 +852,22 @@ class JitapApp(App):
                     else:
                         self.notify("已取消", timeout=1)
                 self.push_screen(ConfirmScreen(f"清空 exec.log（{size_kb:.1f} KB）？"), _on_confirm)
+            elif name in ("dup", "duplicate", "copy"):
+                # /dup <名> 复制一个脚本（在新标题加 "(副本)"）
+                from Memory.script import find_by_title, get_by_hotkey, save
+                if not arg:
+                    self.notify("用法: /dup <标题前缀或快捷键>", severity="warning", timeout=2)
+                    return
+                src = get_by_hotkey(arg) or (find_by_title(arg, limit=1) or [None])[0]
+                if src is None:
+                    self.notify(f"没找到匹配「{arg}」的脚本", severity="warning", timeout=2)
+                    return
+                new = save(
+                    title=f"{src.title} (副本)",
+                    code=src.code,
+                    prompt=src.prompt,
+                )
+                self.notify(f"已复制为「{new.title}」", timeout=2)
             elif name in ("untag", "unmark"):
                 from Memory.script import get_by_hotkey, set_hotkey
                 if not arg:
@@ -963,6 +979,7 @@ class JitapApp(App):
             "  /run <键>   按快捷键直接执行",
             "  /delete <名>  按标题前缀或快捷键删除（要确认）",
             "  /untag <名>  清除脚本的快捷键（/unmark 同义）",
+            "  /dup <名>    复制脚本（标题加 (副本) 后缀）",
             "  /rename <新名>  重命名当前选中的脚本",
             "  /clean      清空 exec.log（要确认）",
             "  /docs       显示 README 头部",
