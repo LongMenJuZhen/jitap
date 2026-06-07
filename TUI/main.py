@@ -313,7 +313,7 @@ class JitapApp(App):
 
     def _warmup_agent(self) -> None:
         try:
-            _ = self.agent  # 触发构造
+            _ = self._get_agent()  # 触发构造
             self._agent_ready = True
             self._agent_error = ""
             self._safe_update_status(agent="✓ agent")
