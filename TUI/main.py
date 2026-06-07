@@ -37,6 +37,7 @@ from textual.reactive import reactive
 from textual.widgets import Button, Input, Label, ListItem, ListView, Static
 
 # Agent 和 ScriptResult 改为 method 内 lazy import（避免启动时拉 anthropic）
+from i18n import set_lang as _set_lang, t as _t
 from TUI.screens import (
     ConfirmScreen,
     HotkeyModal,
@@ -52,26 +53,26 @@ from TUI.screens import (
 # ======================== 辅助函数 ========================
 
 def _summarize_output(stdout: str, stderr: str, returncode: int) -> str:
-    """把执行结果总结成 1-2 句话。"""
-    parts = []
-    if returncode == 0:
-        last = [line for line in (stdout or "").strip().splitlines() if line.strip()]
-        if last:
-            parts.append(f"✅ 成功。最后输出：「{last[-1][:120]}」")
+        """把执行结果总结成 1-2 句话。"""
+        parts = []
+        if returncode == 0:
+            last = [line for line in (stdout or "").strip().splitlines() if line.strip()]
+            if last:
+                parts.append(_t("exec.summarize.success", out=last[-1][:120]))
+            else:
+                parts.append(_t("exec.summarize.success_empty"))
         else:
-            parts.append("✅ 成功（无输出）")
-    else:
-        err = [line for line in (stderr or "").strip().splitlines() if line.strip()]
-        if err:
-            parts.append(f"❌ 失败（exit {returncode}）。错误：「{err[-1][:120]}」")
-        else:
-            parts.append(f"❌ 失败（exit {returncode}）")
-    blob = (stdout or "") + (stderr or "")
-    if "DeprecationWarning" in blob or "FutureWarning" in blob:
-        parts.append("⚠️  有 deprecation warning")
-    if "Traceback" in blob:
-        parts.append("🐛 检测到 Python traceback")
-    return "\n".join(parts)
+            err = [line for line in (stderr or "").strip().splitlines() if line.strip()]
+            if err:
+                parts.append(_t("exec.summarize.fail", code=returncode, err=err[-1][:120]))
+            else:
+                parts.append(_t("exec.summarize.fail_unknown", code=returncode))
+        blob = (stdout or "") + (stderr or "")
+        if "DeprecationWarning" in blob or "FutureWarning" in blob:
+            parts.append(_t("exec.summarize.deprecation"))
+        if "Traceback" in blob:
+            parts.append(_t("exec.summarize.traceback"))
+        return "\n".join(parts)
 
 
 class Phase(Enum):
@@ -250,7 +251,7 @@ class JitapApp(App):
             # ---- 输入框 ----
             with Horizontal(id="input-box"):
                 yield Input(
-                    placeholder="输入你想让 AI 帮你做的事，敲几个首字母可调用历史脚本...",
+                    placeholder=_t("input.placeholder"),
                     id="command-input",
                 )
 
@@ -296,7 +297,13 @@ class JitapApp(App):
             pass
 
     def on_mount(self) -> None:
-        """App 启动后：后台预热 agent，异步检查 ollama，seed 脚本，弹 hotkey 建议。"""
+        """App 启动后：根据 cfg.ui_language 切换语言，后台预热 agent，seed 脚本，弹 hotkey 建议。"""
+        try:
+            from Memory.settings import get_config
+            lang = getattr(get_config(), "ui_language", "zh") or "zh"
+            _set_lang(lang)
+        except Exception:
+            _set_lang("zh")
         self._status.refresh_text()
         # 1) 后台预热 agent（避免阻塞 UI）
         threading.Thread(target=self._warmup_agent, daemon=True).start()
@@ -325,7 +332,8 @@ class JitapApp(App):
         try:
             from utils import check_ollama
             ok, msg = check_ollama()
-            text = ("✓ " + msg) if ok else ("✗ " + msg)
+            prefix = _t("status.ollama.ok") if ok else _t("status.ollama.bad")
+            text = f"{prefix} {msg}"
             self._safe_update_status(ollama=text[:60])
             if not ok:
                 self._safe_notify(f"ollama 未就绪：{msg}", severity="warning", timeout=5)
@@ -619,9 +627,9 @@ class JitapApp(App):
                     key=lambda s: s.last_used_at, reverse=True,
                 )[:10]
                 if not recents:
-                    self.notify("（暂无最近用过的脚本）", timeout=2)
+                    self.notify(_t("recent.empty"), timeout=2)
                 else:
-                    lines = ["📅 最近用过的脚本："]
+                    lines = [_t("recent.title")]
                     for s in recents:
                         hk = f" [{s.hotkey}]" if s.hotkey else ""
                         lines.append(f"  {s.title}{hk}  ({s.last_used_at.split('T')[0]})")
@@ -630,9 +638,9 @@ class JitapApp(App):
                 # /bookmarks = /fav 别名
                 favs = get_favorites()
                 if not favs:
-                    self.notify("（暂无收藏脚本，按 Ctrl+B 在浏览器里按 F 收藏）", timeout=3)
+                    self.notify(_t("fav.empty"), timeout=3)
                 else:
-                    lines = ["⭐ 收藏的脚本："]
+                    lines = [_t("fav.title")]
                     for s in favs:
                         hk = f" [{s.hotkey}]" if s.hotkey else ""
                         lines.append(f"  {s.title}{hk}  (用了 {s.use_count} 次)")
@@ -644,7 +652,7 @@ class JitapApp(App):
                 favs = sum(1 for s in scripts if s.favorited)
                 used = sum(s.use_count for s in scripts)
                 self.notify(
-                    f"📊 统计：{total} 个脚本 / {favs} 收藏 / {with_hk} 快捷键 / {used} 总使用次数",
+                    _t("stats.summary", total=total, favs=favs, hk=with_hk, used=used),
                     timeout=4,
                 )
             elif name in ("clear", "c"):
@@ -652,7 +660,7 @@ class JitapApp(App):
             elif name in ("find", "search"):
                 # /find [-c] <关键词>：-c 表示搜代码
                 if not arg:
-                    self.notify("用法: /find [-c] <关键词>", severity="warning", timeout=2)
+                    self.notify(_t("cmd.no_arg_usage", cmd="/find [-c]"), severity="warning", timeout=2)
                     return
                 parts = arg.split(maxsplit=1)
                 search_code = False
@@ -664,9 +672,9 @@ class JitapApp(App):
                     from Memory.script import get_all
                     found = [s for s in get_all() if kw.lower() in s.code.lower()]
                     if not found:
-                        self.notify(f"代码里没有「{kw}」", timeout=2)
+                        self.notify(_t("find.no_code_match", kw=kw), timeout=2)
                     else:
-                        lines = [f"🔎 代码里含「{kw}」的 {len(found)} 个："]
+                        lines = [_t("find.code_title", kw=kw, n=len(found))]
                         for s in found[:8]:
                             hk = f" [{s.hotkey}]" if s.hotkey else ""
                             lines.append(f"  {s.title}{hk}")
@@ -677,20 +685,20 @@ class JitapApp(App):
                         return
                     results = self._get_agent().search_history(kw)
                     if not results:
-                        self.notify(f"没找到匹配「{kw}」的脚本", timeout=2)
+                        self.notify(_t("find.no_match", kw=kw), timeout=2)
                     else:
-                        lines = [f"🔍 搜索「{kw}」找到 {len(results)} 个："]
+                        lines = [_t("find.title", kw=kw, n=len(results))]
                         for r in results[:8]:
                             hk = f" [{r.hotkey}]" if r.hotkey else ""
                             lines.append(f"  {r.title}{hk}")
                         self.notify(chr(10).join(lines), timeout=5)
             elif name == "run":
                 if not arg:
-                    self.notify("用法: /run <快捷键>", severity="warning", timeout=2)
+                    self.notify(_t("cmd.no_arg_usage", cmd="/run"), severity="warning", timeout=2)
                     return
                 s = get_by_hotkey(arg)
                 if not s:
-                    self.notify(f"没有快捷键为 [{arg}] 的脚本", severity="warning", timeout=2)
+                    self.notify(_t("run.no_hk", hk=arg), severity="warning", timeout=2)
                     return
                 from Agent.main import ScriptResult
                 self.selected_script = ScriptResult(
@@ -709,7 +717,7 @@ class JitapApp(App):
                 cfg = get_config()
                 paths = get_paths()
                 lines = []
-                lines.append(f"📊 健康检查：")
+                lines.append(f_t("diag.title"))
                 # ollama
                 from utils import is_ollama_running, is_ollama_installed
                 ok = is_ollama_running()
@@ -732,7 +740,7 @@ class JitapApp(App):
                 self.notify(chr(10).join(lines), timeout=8)
             elif name in ("version", "v"):
                 from jitap_version import get_version
-                self.notify(f"📦 jitap {get_version()}  (TUI 脚本生成与沙盒)", timeout=3)
+                self.notify(_t("version.line", ver=get_version()), timeout=3)
             elif name in ("about", "info"):
                 self.notify(
                     chr(10).join([
@@ -745,20 +753,20 @@ class JitapApp(App):
                 )
             elif name == "theme":
                 self.dark = not self.dark
-                self.notify(f"主题: {'暗' if self.dark else '亮'}", timeout=2)
+                self.notify(_t("theme.toggled", mode=_t("theme.dark") if self.dark else _t("theme.light")), timeout=2)
             elif name == "seed":
                 from Memory.script import seed_if_empty, clear
                 from Memory.seed_scripts import SEED_SCRIPTS
                 clear()
                 n = seed_if_empty(SEED_SCRIPTS)
-                self.notify(f"已重新注入 {n} 个预制脚本", timeout=3)
+                self.notify(_t("seed.reinjected", n=n), timeout=3)
             elif name in ("export", "save"):
                 # 导出所有脚本到 JSON
                 from Memory.script import get_all
                 from Memory.settings import get_paths
                 scripts = get_all()
                 if not scripts:
-                    self.notify("（脚本库为空，无可导出）", timeout=2)
+                    self.notify(_t("export.empty"), timeout=2)
                     return
                 import json
                 out = get_paths().data_dir / "scripts_export.json"
@@ -776,9 +784,9 @@ class JitapApp(App):
                 ]
                 try:
                     out.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-                    self.notify(f"已导出 {len(scripts)} 个脚本到 {out}", timeout=4)
+                    self.notify(_t("export.done", n=len(scripts), path=out), timeout=4)
                 except Exception as e:
-                    self.notify(f"导出失败: {e}", severity="error", timeout=3)
+                    self.notify(_t("export.fail", err=e), severity="error", timeout=3)
             elif name in ("import", "load"):
                 from Memory.script import save, set_hotkey, toggle_favorite
                 from Memory.settings import get_paths
@@ -786,7 +794,7 @@ class JitapApp(App):
                 from pathlib import Path
                 p = Path(src)
                 if not p.exists():
-                    self.notify(f"找不到文件: {src}", severity="warning", timeout=3)
+                    self.notify(_t("import.no_file", path=src), severity="warning", timeout=3)
                     return
                 import json
                 try:
@@ -799,9 +807,9 @@ class JitapApp(App):
                         if item.get("favorited"):
                             toggle_favorite(s.script_id)
                         n += 1
-                    self.notify(f"已从 {src} 导入 {n} 个脚本", timeout=4)
+                    self.notify(_t("import.done", path=src, n=n), timeout=4)
                 except Exception as e:
-                    self.notify(f"导入失败: {e}", severity="error", timeout=3)
+                    self.notify(_t("import.fail", err=e), severity="error", timeout=3)
             elif name == "history":
                 self._show_exec_log(tail=30)
             elif name == "log":
@@ -809,87 +817,87 @@ class JitapApp(App):
                 try:
                     n = int(arg) if arg else 20
                 except ValueError:
-                    self.notify(f"用法: /log [N]，N 必须是数字（你写的: {arg}）", severity="warning", timeout=2)
+                    self.notify(_t("log.bad_n", arg=arg), severity="warning", timeout=2)
                     return
                 self._show_exec_log(tail=n)
             elif name == "rename":
                 if not self.selected_script:
-                    self.notify("请先选个脚本（从候选或 Ctrl+B）", severity="warning", timeout=3)
+                    self.notify(_t("rename.no_sel"), severity="warning", timeout=3)
                     return
                 if not arg:
-                    self.notify("用法: /rename <新标题>", severity="warning", timeout=2)
+                    self.notify(_t("cmd.no_arg_usage", cmd="/rename"), severity="warning", timeout=2)
                     return
                 try:
                     from Memory.script import get, _patch_metadata
                     s = get(self.selected_script.script_id)
                     if s is None:
-                        self.notify("脚本不在历史中", severity="warning", timeout=2)
+                        self.notify(_t("rename.not_in_history"), severity="warning", timeout=2)
                         return
                     if _patch_metadata(s.script_id, {"title": arg}):
                         # 同步选中脚本
                         self.selected_script.title = arg
                         self._render_code(self.selected_script)
-                        self.notify(f"已重命名为：{arg}", timeout=2)
+                        self.notify(_t("rename.done", title=arg), timeout=2)
                     else:
-                        self.notify("重命名失败", severity="error", timeout=2)
+                        self.notify(_t("rename.fail_simple"), severity="error", timeout=2)
                 except Exception as e:
-                    self.notify(f"重命名失败: {e}", severity="error", timeout=3)
+                    self.notify(_t("rename.fail", err=e), severity="error", timeout=3)
             elif name == "clean":
                 from Memory.settings import get_paths
                 from pathlib import Path
                 log_path = get_paths().data_dir / "exec.log"
                 if not log_path.exists():
-                    self.notify("exec.log 不存在", timeout=2)
+                    self.notify(_t("clean.no_log"), timeout=2)
                     return
                 size_kb = log_path.stat().st_size / 1024
                 def _on_confirm(yes: bool | None) -> None:
                     if yes:
                         try:
                             log_path.unlink()
-                            self.notify(f"已清空 exec.log（{size_kb:.1f} KB）", timeout=2)
+                            self.notify(_t("clean.done", size=size_kb), timeout=2)
                         except Exception as e:
-                            self.notify(f"清空失败: {e}", severity="error", timeout=3)
+                            self.notify(f_t("clean.fail", err=e), severity="error", timeout=3)
                     else:
-                        self.notify("已取消", timeout=1)
+                        self.notify(_t("common.cancel"), timeout=1)
                 self.push_screen(ConfirmScreen(f"清空 exec.log（{size_kb:.1f} KB）？"), _on_confirm)
             elif name in ("dup", "duplicate", "copy"):
                 # /dup <名> 复制一个脚本（在新标题加 "(副本)"）
                 from Memory.script import find_by_title, get_by_hotkey, save
                 if not arg:
-                    self.notify("用法: /dup <标题前缀或快捷键>", severity="warning", timeout=2)
+                    self.notify(_t("cmd.no_arg_usage", cmd="/dup"), severity="warning", timeout=2)
                     return
                 src = get_by_hotkey(arg) or (find_by_title(arg, limit=1) or [None])[0]
                 if src is None:
-                    self.notify(f"没找到匹配「{arg}」的脚本", severity="warning", timeout=2)
+                    self.notify(_t("common.not_found", arg=arg), severity="warning", timeout=2)
                     return
                 new = save(
                     title=f"{src.title} (副本)",
                     code=src.code,
                     prompt=src.prompt,
                 )
-                self.notify(f"已复制为「{new.title}」", timeout=2)
+                self.notify(_t("dup.done", title=new.title), timeout=2)
             elif name in ("untag", "unmark"):
                 from Memory.script import get_by_hotkey, set_hotkey
                 if not arg:
-                    self.notify("用法: /untag <快捷键或标题前缀>", severity="warning", timeout=2)
+                    self.notify(_t("cmd.no_arg_usage", cmd="/untag"), severity="warning", timeout=2)
                     return
                 # 先按 hotkey 找
                 direct = get_by_hotkey(arg)
                 if direct:
                     if set_hotkey(direct.script_id, ""):
-                        self.notify(f"已清除「{direct.title}」的快捷键", timeout=2)
+                        self.notify(_t("untag.cleared", title=direct.title), timeout=2)
                     else:
-                        self.notify("清除失败", severity="error", timeout=2)
+                        self.notify(_t("untag.fail"), severity="error", timeout=2)
                     return
                 # 否则按标题前缀找
                 from Memory.script import find_by_title
                 matches = find_by_title(arg, limit=5)
                 if not matches:
-                    self.notify(f"没找到匹配「{arg}」的脚本", severity="warning", timeout=2)
+                    self.notify(_t("common.not_found", arg=arg), severity="warning", timeout=2)
                     return
                 s_target = matches[0]
                 if set_hotkey(s_target.script_id, ""):
-                    self.notify(f"已清除「{s_target.title}」的快捷键", timeout=2)
+                    self.notify(_t("untag.cleared", title=s_target.title), timeout=2)
                 else:
                     self.notify("清除失败", severity="error", timeout=2)
             elif name == "delete":
@@ -897,7 +905,7 @@ class JitapApp(App):
                 from Memory.script import get_by_hotkey
                 from Memory.script import remove
                 if not arg:
-                    self.notify("用法: /delete <标题前缀或快捷键>", severity="warning", timeout=2)
+                    self.notify(_t("cmd.no_arg_usage", cmd="/delete"), severity="warning", timeout=2)
                     return
                 direct = get_by_hotkey(arg)
                 targets = [direct] if direct else find_by_title(arg, limit=5)
@@ -910,9 +918,9 @@ class JitapApp(App):
                         try:
                             for s2 in targets:
                                 remove(s2.script_id)
-                            self.notify(f"已删除 {len(targets)} 个脚本：{titles}", timeout=3)
+                            self.notify(_t("delete.done", n=len(targets), titles=titles), timeout=3)
                         except Exception as e:
-                            self.notify(f"删除失败: {e}", severity="error", timeout=3)
+                            self.notify(_t("delete.fail", err=e), severity="error", timeout=3)
                     else:
                         self.notify("已取消", timeout=1)
                 self.push_screen(
@@ -923,9 +931,9 @@ class JitapApp(App):
                 from Memory.script import get_top
                 top = get_top(limit=10)
                 if not top:
-                    self.notify("（暂无脚本）", timeout=2)
+                    self.notify(_t("top.empty"), timeout=2)
                 else:
-                    lines2 = ["🏆 最常用脚本："]
+                    lines2 = [_t("top.title")]
                     for i, s2 in enumerate(top, 1):
                         hk = f" [{s2.hotkey}]" if s2.hotkey else ""
                         star = "⭐" if s2.favorited else "  "
@@ -935,28 +943,44 @@ class JitapApp(App):
                 from pathlib import Path
                 readme = Path(__file__).parent.parent / "README.md"
                 if not readme.exists():
-                    self.notify("README.md 不存在", severity="warning", timeout=2)
+                    self.notify(_t("docs.no_readme"), severity="warning", timeout=2)
                     return
                 try:
                     text = readme.read_text(encoding="utf-8")
                     lines2 = text.splitlines()[:30]
                     self.notify(chr(10).join(lines2), timeout=8)
                 except Exception as e:
-                    self.notify(f"读 README 失败: {e}", severity="error", timeout=3)
+                    self.notify(_t("docs.read_fail", err=e), severity="error", timeout=3)
+            elif name in ("lang", "language"):
+                # /lang [zh|en] 切换或显示当前语言
+                from i18n import set_lang, get_lang, available_langs
+                if not arg:
+                    self.notify(_t("lang.current", lang=get_lang()), timeout=3)
+                elif arg in available_langs():
+                    set_lang(arg)
+                    try:
+                        from Memory.settings import get_config
+                        cfg = get_config()
+                        cfg.set("ui_language", arg) if hasattr(cfg, "set") else None
+                    except Exception:
+                        pass
+                    self.notify(_t("lang.switched", lang=arg), timeout=2)
+                else:
+                    self.notify(_t("lang.unknown", lang=arg, langs=", ".join(available_langs())), severity="warning", timeout=3)
             else:
                 self.notify(
-                    f"未知命令: /{name}（输入 /help 查看）",
+                    _t("common.unknown_cmd", name=name),
                     severity="warning", timeout=2,
                 )
         except Exception as e:
-            self.notify(f"命令执行失败: {e}", severity="error", timeout=3)
+            self.notify(_t("common.run_fail", err=e), severity="error", timeout=3)
 
     def _show_exec_log(self, tail: int = 30) -> None:
         """显示执行日志的最近 tail 条。"""
         from Memory.settings import get_paths
         log_path = get_paths().data_dir / "exec.log"
         if not log_path.exists():
-            self.notify("（执行日志为空）", timeout=2)
+            self.notify(_t("history.empty"), timeout=2)
             return
         try:
             text = log_path.read_text(encoding="utf-8")

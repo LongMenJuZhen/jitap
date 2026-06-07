@@ -444,3 +444,62 @@ def test_dup_no_arg(tmp_data_dir):
             await app._run_command("/dup")
             await pilot.pause()
     asyncio.run(run())
+
+
+
+def test_lang_show_current(tmp_data_dir):
+    """/lang 不带参数应显示当前语言。"""
+    from TUI.main import JitapApp
+    app = JitapApp()
+    async def run():
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await app._run_command("/lang")
+            await pilot.pause()
+    asyncio.run(run())
+
+
+def test_lang_switch_to_en(tmp_data_dir):
+    """/lang en 应切换到英文。"""
+    from TUI.main import JitapApp
+    app = JitapApp()
+    async def run():
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await app._run_command("/lang en")
+            await pilot.pause()
+            # 验证 _t 已经是英文
+            from i18n import get_lang
+            assert get_lang() == "en"
+            # 切回 zh
+            await app._run_command("/lang zh")
+            await pilot.pause()
+            assert get_lang() == "zh"
+    asyncio.run(run())
+
+
+def test_lang_unknown(tmp_data_dir):
+    """/lang fr 应提示未知。"""
+    from TUI.main import JitapApp
+    app = JitapApp()
+    async def run():
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await app._run_command("/lang fr")
+            await pilot.pause()
+    asyncio.run(run())
+
+
+def test_i18n_translate_basic():
+    """i18n.t 应能根据当前语言返回正确字符串。"""
+    import sys
+    sys.path.insert(0, r"D:\codes\jitap")
+    from i18n import t, set_lang
+    set_lang("zh")
+    zh_result = t("hotkey.title")
+    assert "脚本" in zh_result or "频繁" in zh_result or len(zh_result) > 5
+    set_lang("en")
+    en_result = t("hotkey.title")
+    assert "frequent" in en_result.lower() or "used" in en_result.lower()
+    # 缺失 key 返回 key 本身
+    assert t("nonexistent.key") == "nonexistent.key"
