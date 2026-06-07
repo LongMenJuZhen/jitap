@@ -852,6 +852,30 @@ class JitapApp(App):
                     else:
                         self.notify("已取消", timeout=1)
                 self.push_screen(ConfirmScreen(f"清空 exec.log（{size_kb:.1f} KB）？"), _on_confirm)
+            elif name in ("untag", "unmark"):
+                from Memory.script import get_by_hotkey, set_hotkey
+                if not arg:
+                    self.notify("用法: /untag <快捷键或标题前缀>", severity="warning", timeout=2)
+                    return
+                # 先按 hotkey 找
+                direct = get_by_hotkey(arg)
+                if direct:
+                    if set_hotkey(direct.script_id, ""):
+                        self.notify(f"已清除「{direct.title}」的快捷键", timeout=2)
+                    else:
+                        self.notify("清除失败", severity="error", timeout=2)
+                    return
+                # 否则按标题前缀找
+                from Memory.script import find_by_title
+                matches = find_by_title(arg, limit=5)
+                if not matches:
+                    self.notify(f"没找到匹配「{arg}」的脚本", severity="warning", timeout=2)
+                    return
+                s_target = matches[0]
+                if set_hotkey(s_target.script_id, ""):
+                    self.notify(f"已清除「{s_target.title}」的快捷键", timeout=2)
+                else:
+                    self.notify("清除失败", severity="error", timeout=2)
             elif name == "delete":
                 from Memory.script import find_by_title
                 from Memory.script import get_by_hotkey
@@ -938,6 +962,7 @@ class JitapApp(App):
             "  /stats      统计信息",
             "  /run <键>   按快捷键直接执行",
             "  /delete <名>  按标题前缀或快捷键删除（要确认）",
+            "  /untag <名>  清除脚本的快捷键（/unmark 同义）",
             "  /rename <新名>  重命名当前选中的脚本",
             "  /clean      清空 exec.log（要确认）",
             "  /docs       显示 README 头部",

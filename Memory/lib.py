@@ -86,9 +86,14 @@ class LibMemory:
 
     @property
     def prefer_packages(self) -> set[str]:
-        from Memory.settings import get_settings
-        pkgs = get_settings().prefer_packages
-        return pkgs if isinstance(pkgs, set) else set()
+        from Memory.settings import get_config
+        pkgs = get_config().prefer_packages
+        # Dynaconf 可能返回 list
+        if isinstance(pkgs, (set, frozenset)):
+            return set(pkgs)
+        if isinstance(pkgs, (list, tuple)):
+            return set(pkgs)
+        return set()
 
     def _list_db_packages(self) -> set[str]:
         """获取 Chroma 中已有的所有包名（ids）。"""

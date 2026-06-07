@@ -308,3 +308,70 @@ def test_show_exec_log_with_content(tmp_data_dir):
             app._show_exec_log(tail=2)
             await pilot.pause()
     asyncio.run(run())
+
+
+
+def test_untag_by_hotkey(tmp_data_dir):
+    """/untag 按 hotkey 清除。"""
+    from Memory.script import clear, save, set_hotkey, get_by_hotkey
+    clear()
+    s1 = save("PDF 提取", "print()", prompt="")
+    set_hotkey(s1.script_id, "pdf")
+    assert get_by_hotkey("pdf") is not None
+
+    from TUI.main import JitapApp
+    app = JitapApp()
+    async def run():
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await app._run_command("/untag pdf")
+            await pilot.pause()
+    asyncio.run(run())
+
+    assert get_by_hotkey("pdf") is None
+
+
+def test_untag_by_title_prefix(tmp_data_dir):
+    """/untag 按标题前缀清除。"""
+    from Memory.script import clear, save, set_hotkey, get_by_hotkey
+    clear()
+    s1 = save("PDF 提取", "print()", prompt="")
+    set_hotkey(s1.script_id, "pdf")
+    assert get_by_hotkey("pdf") is not None
+
+    from TUI.main import JitapApp
+    app = JitapApp()
+    async def run():
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await app._run_command("/untag PDF")
+            await pilot.pause()
+    asyncio.run(run())
+
+    assert get_by_hotkey("pdf") is None
+
+
+def test_untag_unknown(tmp_data_dir):
+    """/untag 没匹配时不崩。"""
+    from Memory.script import clear
+    clear()
+    from TUI.main import JitapApp
+    app = JitapApp()
+    async def run():
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await app._run_command("/untag 不存在的脚本")
+            await pilot.pause()
+    asyncio.run(run())
+
+
+def test_untag_no_arg(tmp_data_dir):
+    """/untag 不带参数应警告。"""
+    from TUI.main import JitapApp
+    app = JitapApp()
+    async def run():
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            await app._run_command("/untag")
+            await pilot.pause()
+    asyncio.run(run())
