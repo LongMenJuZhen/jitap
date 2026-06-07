@@ -1,3 +1,30 @@
+## 0.3.0 (2026-06-07)
+
+i18n 多语言支持。
+
+### 新增
+
+- `i18n.py` 轻量级翻译模块：`t(key, **kwargs)` / `set_lang(lang)` / `available_langs()`
+- `locales/zh.py` (186 keys) 和 `locales/en.py` (186 keys) 双语字典
+- `/lang [zh|en]` 命令：显示或切换当前语言
+- 启动时根据 `cfg.ui_language` 自动切换
+- TUI 的 100+ 用户可见字符串（notify / Modal / 按钮 / 候选 / 提示）全部走 `_t()`
+- 缺失 key 自动 fallback 到默认语言，调试时返回 key 本身
+- 4 个新测试覆盖 i18n 行为
+
+### 修改
+
+- `TUI/main.py` 的所有 `self.notify("中文...")` 替换为 `self.notify(_t("..."))`
+- `TUI/screens.py` 的 Modal 文案（Hotkey/Welcome/Confirm）替换为 `_t()` 调用
+- `Agent/main.py` 的 `version.line` 现在通过 i18n 获取
+
+### 用户可见
+
+- 默认仍为中文（`ui_language = "zh"`）
+- 切英文：在 jitap 里输入 `/lang en`
+- 改默认：编辑 `~/.config/jitap/config.toml` 的 `ui_language`
+
+
 ## 0.2.0 (2026-06-07)
 
 第二轮改进：缺陷修复 + 体验优化。

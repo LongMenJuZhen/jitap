@@ -160,7 +160,20 @@ uv run pytest tests/test_X.py    # 单文件
 uv run pytest -k pattern         # 按名字过滤
 ```
 
-### 0.2.0 变更
+### 多语言
+
+`jitap` 启动时会读 `cfg.ui_language`，决定界面语言：
+
+- `zh`（默认）：中文
+- `en`：英文
+
+运行时切换：在 jitap 里输入 `/lang en`（或 `/lang zh`）。修改默认值：编辑
+`config.toml` 里的 `ui_language` 字段，或设环境变量 `JITAP_UI_LANGUAGE=en`。
+
+locale 文件在 `locales/<lang>.py`，加新语言直接 `locales/ja.py` 然后
+`MESSAGES = { ... }` 即可。详见 [i18n.py](i18n.py)。
+
+## 0.2.0 变更
 
 详见 [CHANGELOG.md](CHANGELOG.md)。
 
