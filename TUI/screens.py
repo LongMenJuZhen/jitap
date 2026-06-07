@@ -150,7 +150,7 @@ class WelcomeModal(ModalScreen[None]):
             with Vertical(id="welcome-body"):
                 yield Static(_t("welcome.body1"))
                 yield Static("")
-                yield Static("📚 脚本会自动保存到历史库；用得多了会弹出快捷键建议。")
+                yield Static(_t("welcome.body2"))
                 yield Static(_t("welcome.body3"))
                 yield Static("")
                 yield Static(_t("welcome.shortcuts_title"))
@@ -237,10 +237,10 @@ class ScriptsBrowserScreen(ModalScreen):
 
     def compose(self) -> ComposeResult:
         with Vertical(id="browser-container"):
-            yield Static("📚  脚本浏览器", id="browser-title")
+            yield Static(_t("browser.title"), id="browser-title")
             yield ListView(id="browser-list")
             yield Static(
-                "Enter: 选  D: 删除  F: 收藏  H: 改快捷键  ESC: 返回",
+                _t("browser.hint"),
                 id="browser-hint",
             )
 
@@ -251,7 +251,7 @@ class ScriptsBrowserScreen(ModalScreen):
         lv = self.query_one("#browser-list", ListView)
         lv.clear()
         if not self.scripts:
-            lv.append(ListItem(Label("（暂无脚本）")))
+            lv.append(ListItem(Label(_t("browser.empty"))))
             return
         for s in self.scripts:
             hotkey = f" 📌[s]{s.hotkey}[/]" if s.hotkey else ""
@@ -259,7 +259,7 @@ class ScriptsBrowserScreen(ModalScreen):
             last = s.last_used_at.split("T")[0] if s.last_used_at else "—"
             label = (
                 f"{fav}{s.title}{hotkey}  "
-                f"│ 用了 {s.use_count} 次  │ {last}"
+                + _t("browser.line", n=s.use_count, last=last)
             )
             lv.append(ListItem(Label(label)))
         if self.scripts:
@@ -283,7 +283,7 @@ class ScriptsBrowserScreen(ModalScreen):
             title=s.title,
             code=s.code,
             prompt=s.prompt,
-            description=f"📊 用了 {s.use_count} 次",
+            description=_t("browser.desc", n=s.use_count),
             script_id=s.script_id,
             hotkey=s.hotkey,
             favorited=s.favorited,
@@ -307,14 +307,14 @@ class ScriptsBrowserScreen(ModalScreen):
                 try:
                     from Memory.script import remove
                     remove(s.script_id)
-                    self.notify(f"已删除：{s.title}", timeout=2)
+                    self.notify(_t("browser.deleted", title=s.title), timeout=2)
                     self._refresh_from_db()
                 except Exception as e:
-                    self.notify(f"删除失败：{e}", severity="error", timeout=3)
+                    self.notify(_t("browser.delete_fail", err=e), severity="error", timeout=3)
             else:
-                self.notify("已取消删除", timeout=1)
+                self.notify(_t("browser.delete_cancel"), timeout=1)
 
-        self.app.push_screen(ConfirmScreen(f"删除「{s.title}」？"), _on_confirm)
+        self.app.push_screen(ConfirmScreen(_t("browser.delete_confirm", title=s.title)), _on_confirm)
 
     def action_favorite(self) -> None:
         if not self.scripts:
@@ -323,9 +323,10 @@ class ScriptsBrowserScreen(ModalScreen):
         from Memory.script import toggle_favorite
         new = toggle_favorite(s.script_id)
         if new is None:
-            self.notify("操作失败", severity="error", timeout=2)
+            self.notify(_t("browser.fav_fail"), severity="error", timeout=2)
             return
-        self.notify(f"{'⭐ 已收藏' if new else '☆ 取消收藏'}：{s.title}", timeout=1)
+        star = _t("browser.fav_star_on") if new else _t("browser.fav_star_off")
+        self.notify(_t("browser.fav_done", star=star, title=s.title), timeout=1)
         self._refresh_from_db()
 
     def action_hotkey(self) -> None:
@@ -342,19 +343,19 @@ class ScriptsBrowserScreen(ModalScreen):
                 # 清除
                 from Memory.script import set_hotkey
                 set_hotkey(s.script_id, "")
-                self.notify(f"已清除快捷键：{s.title}", timeout=2)
+                self.notify(_t("browser.hk_cleared", title=s.title), timeout=2)
             else:
                 # 检查冲突
                 existing = get_by_hotkey(result)
                 if existing and existing.script_id != s.script_id:
                     self.notify(
-                        f"快捷键 [{result}] 已被「{existing.title}」占用",
+                        _t("browser.hk_taken", hk=result, title=existing.title),
                         severity="warning", timeout=3,
                     )
                     return
                 from Memory.script import set_hotkey
                 set_hotkey(s.script_id, result)
-                self.notify(f"已为「{s.title}」设置 [{result}]", timeout=2)
+                self.notify(_t("browser.hk_set", title=s.title, hk=result), timeout=2)
             self._refresh_from_db()
 
         self.app.push_screen(HotkeyModal(s.title, s.use_count, proposed), _on_hotkey)

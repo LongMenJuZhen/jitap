@@ -11,6 +11,7 @@ import os
 from dataclasses import dataclass
 from typing import AsyncIterator
 from anthropic import Anthropic
+from i18n import t as _t
 
 
 @dataclass
@@ -158,7 +159,7 @@ class Agent:
                 title=s.title,
                 code=s.code,
                 prompt=s.prompt,
-                description=f"📊 用了 {s.use_count} 次  │  {s.prompt[:30]}",
+                description=_t("agent.search_result_desc", n=s.use_count, prompt=s.prompt[:30]),
                 script_id=s.script_id,
                 hotkey=s.hotkey,
                 favorited=s.favorited,

@@ -86,6 +86,7 @@ MESSAGES = {
 
     # ===== 状态条 / 通用消息 =====
     "seed.injected": "已注入 {n} 个预制脚本到历史库",
+    "seed.ollama_hint": "请检查 ollama 是否跑起，并 ollama pull <embed-model>。",
     "seed.injected_fail": "注入预制脚本失败：{err}",
     "seed.embed_warn": "⚠️ 预制脚本已存，但向量搜索暂不可用：{err}",
     "seed.reinjected": "已重新注入 {n} 个预制脚本",
@@ -117,6 +118,7 @@ MESSAGES = {
     "find.result_line": "  {title}{hk}",
 
     # ===== /run =====
+    "run.autorun": "🏃 通过快捷键 [b]{hk}[/b] 跑「{title}」",
     "run.no_hk": "没有快捷键为 [{hk}] 的脚本",
 
     # ===== /clean =====
@@ -267,4 +269,116 @@ MESSAGES = {
 
     # ===== agent =====
     "agent.not_ready": "agent 还在加载，请稍候",
+
+    # ===== Round 2: leftover hardcoded strings (descriptions / log markers / install / safety) =====
+    # descriptions (used in ScriptResult 描述列)
+    "description.use_count": "📊 用了 {n} 次",
+    "description.ai_new": "根据指令「{query}」AI 生成的脚本",
+    # 执行日志标记（加在 log_widget 顶部，让中英切换可见）
+    "exec.success_marker": "✅ 执行成功",
+    "exec.fail_marker": "❌ 执行失败 (exit {code})",
+    "exec.exception_marker": "💥 执行异常: {err}",
+    "exec.interrupted_marker": "⏹ 已被用户中断",
+    # ollama 安装提示
+    "ollama.install.windows": "Windows: winget install Ollama.Ollama，或从 https://ollama.com/download 下载安装",
+    "ollama.install.macos": "macOS: brew install ollama，或从 https://ollama.com/download 下载安装",
+    "ollama.install.arch": "Arch Linux: sudo pacman -S ollama",
+    "ollama.install.linux_known": "Linux: 请到 https://ollama.com/download 查看对应发行版的安装方式；（检测到包管理器：{pm}）",
+    "ollama.install.linux_unknown": "Linux: 请到 https://ollama.com/download 查看对应发行版的安装方式；（未检测到包管理器）",
+    # 危险操作提示
+    "safety.findings.empty": "（未发现危险操作）",
+    "safety.findings.title": "⚠️  检测到 {n} 处可能的危险操作：",
+    "safety.findings.line": "  {sev} L{line}: {desc}  ({match})",
+    "safety.findings.more": "  ... 还有 {n} 处",
+
+    # ===== Round 2: command / keybinding help =====
+    "cmd.help.line": "  {cmd}  {desc}",
+    "help.title": "🛠  jitap 快捷键",
+    "help.global": "全局：",
+    "help.exit": "Ctrl+Q  退出（按两次）",
+    "help.interrupt": "Ctrl+C  中断正在执行的脚本",
+    "help.show": "?       显示本帮助",
+    "help.input": "INPUT 阶段：",
+    "help.updown": "↑/↓     选候选",
+    "help.enter": "Enter   确认选择 / 直接执行",
+    "help.esc_input": "ESC     清空",
+    "help.review": "REVIEW 阶段：",
+    "help.y_run": "Y       执行",
+    "help.e_edit": "E       在编辑器中编辑",
+    "help.s_save": "S       保存为新脚本到历史",
+    "help.esc_review": "ESC     返回输入",
+    "help.exec": "EXEC 阶段：",
+    "help.o_fold": "O       展开/折叠代码",
+    "help.esc_exec": "ESC     返回审阅",
+    "help.with_hk_title": "已设快捷键的脚本：",
+    "help.hk_line": "  [{hk:<6}] {title}  (用了 {n} 次)",
+    "exec.interrupted_marker": "⏹ 已被用户中断",
+
+    # ===== Round 3: diag / about / clean / dup / delete confirm / top line / exec / log / browser / welcome =====
+    "diag.seed_injected": "✓ 已注入",
+    "diag.seed_not_injected": "✗ 未注入",
+    "about.title": "jitap — 终端脚本生成与调用器",
+    "about.line1": "· Python 3.14 + Textual + Ollama/Anthropic",
+    "about.line2": "· 本地向量库记住你的脚本历史",
+    "about.line3": "· 源码: 本机 jitap 文件夹",
+    "about.line4": "· 输入 /lang 切换语言，/? 看快捷键",
+    "common.unnamed": "未命名",
+    "clean.confirm_log": "清空 exec.log（{kb:.1f} KB）？",
+    "dup.suffix": "（副本）",
+    "delete.confirm_bulk": "删除 {n} 个脚本？\n{titles}",
+    "top.line_named": "  {i:2}. {star} {title}{hk}  (用了 {n} 次)",
+    "exec.no_output": "（无输出）",
+    "exec.unknown_error": "（未知错误）",
+    "log.entry.title": "脚本: {title}",
+    "log.entry.hotkey": "快捷键: {hk}",
+    "log.entry.title_missing": "脚本: (none)",
+    "welcome.body2": "📚 脚本会自动保存到历史库；用得多了会弹出快捷键建议。",
+    "browser.title": "📚  脚本浏览器",
+    "browser.hint": "Enter: 选  D: 删除  F: 收藏  H: 改快捷键  ESC: 返回",
+    "browser.empty": "（暂无脚本）",
+    "browser.line": "│ 用了 {n} 次  │ {last}",
+    "browser.desc": "📊 用了 {n} 次",
+    "browser.deleted": "已删除：{title}",
+    "browser.delete_fail": "删除失败：{err}",
+    "browser.delete_cancel": "已取消删除",
+    "browser.delete_confirm": "删除「{title}」？",
+    "browser.fav_fail": "操作失败",
+    "browser.fav_done": "{star}：{title}",
+    "browser.fav_star_on": "⭐ 已收藏",
+    "browser.fav_star_off": "☆ 取消收藏",
+    "browser.hk_cleared": "已清除快捷键：{title}",
+    "browser.hk_taken": "快捷键 [{hk}] 已被「{title}」占用",
+    "browser.hk_set": "已为「{title}」设置 [{hk}]",
+
+    # Round 3 add-on: AI title prefix
+    "ai.title_prefix_new": "🤖 新脚本: ",
+    "ai.title_prefix_robot": "🤖 ",
+    "ai.title_prefix_ai": "AI 生成的脚本: ",
+
+    # ===== Round 4: hint bar / ollama not ready / fav list / diag details / utils.ollama messages / agent description / browser bindings =====
+    "hint.bar": "输入: ↑↓选  Enter确认  ESC清空  |  审阅: Y执行  E编辑  S保存  ESC返回  |  执行: ESC返回  O展开  Ctrl+C中断  |  全局: Ctrl+Q退出  ?帮助",
+    "ollama.not_ready": "ollama 未就绪：{msg}",
+    "fav.line_inline": "  {title}{hk}  (用了 {n} 次)",
+    "diag.ollama_ok": "✓ 运行中",
+    "diag.ollama_bad": "✗ 未运行",
+    "diag.ollama_not_installed": " (未安装)",
+    "diag.data_dir": "  数据目录:  {path}  {mark}",
+    "diag.config_dir": "  配置目录:  {path}  {mark}",
+    "diag.mark_ok": "✓",
+    "diag.mark_bad": "✗",
+    "diag.api_key_ok": "✓ 已配置",
+    "diag.api_key_bad": "✗ 缺失",
+    "diag.agent_ready": "✓ 就绪",
+    "diag.agent_loading": "⏳ 还在加载",
+    "diag.lib_summary": "  脚本库:  {total} 个 ({favs} 收藏, {hk} 快捷键)",
+    "ollama.status.running": "ollama 正在运行",
+    "ollama.status.installed_not_running": "ollama 已安装但未运行，请执行 `ollama serve` 启动",
+    "ollama.status.not_detected": "未检测到 ollama。{hint}",
+    "agent.search_result_desc": "📊 用了 {n} 次  │  {prompt}",
+    "binding.cancel": "取消",
+    "binding.dismiss": "关闭",
+    "binding.back": "返回",
+    "binding.delete": "删除",
+    "binding.favorite": "收藏",
+    "binding.hotkey": "快捷键",
 }

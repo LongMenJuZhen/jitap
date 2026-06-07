@@ -10,8 +10,10 @@ from __future__ import annotations
 import logging
 from pathlib import Path
 
-from langchain_chroma import Chroma
-from langchain_ollama import OllamaEmbeddings
+# langchain_chroma / langchain_ollama 首次 import 约 3.6s — 挪到
+# __init__ / get_collection 里 lazy import，让 import Memory.vector_store
+# 几乎瞬时。VectorStore 实例化时再付 import 成本（一般发生在 on_mount
+# 预热线程 / 首次搜索 / seed）。
 
 logger = logging.getLogger(__name__)
 
@@ -76,6 +78,8 @@ class VectorStore:
         persist_dir: Path | None = None,
         model: str | None = None,
     ):
+        from langchain_ollama import OllamaEmbeddings
+
         from Memory.settings import get_config, get_paths
 
         self.persist_dir: Path = persist_dir or get_paths().lib_dir
@@ -88,6 +92,8 @@ class VectorStore:
 
     def get_collection(self, name: str) -> Chroma:
         """获取（或创建）一个 collection。"""
+        from langchain_chroma import Chroma
+
         return Chroma(
             collection_name=name,
             embedding_function=self.embed_model,

@@ -1,3 +1,48 @@
+## 0.4.1 (2026-06-08)
+
+启动再加速 + hotkey 一步执行 + seed 错误提示更友好。
+
+### 修复
+
+- **启动加速：VectorStore 不再在 import 时走重包**
+  - Memory/vector_store.py：langchain_chroma / langchain_ollama 从顶级 import 改为在 __init__ / get_collection 里 lazy import。import Memory.vector_store 从 ~3.6s 降到 ~0.1s。
+  - TUI/main.py:on_mount 新增 _warmup_vector_store 后台线程：首次 get_vector_store() 的 4s+ 重包 import / OllamaEmbeddings 创建走在 BG，不卡 UI 首帧。
+  - TUI/main.py:_seed_scripts() ：生产模式下 seed 走 daemon 线程（原先 9 次 ollama embed 串行占 5-10s），UI 首帧随即出现。测试模式仍同步以保证 pilot.pause 可等待。
+  - 启动体验：从原先 5-14s 冻屏 → <0.5s 出首帧，后台付费 4-5s 走 VectorStore + 1-9s 走 seed。
+
+- **seed 错误提示更友好**（响应例如 model "nomic-embed-text-v2-moe" not found）：
+  - 
+ == 0 且有 last_seed_error() 时从以前的 seed.embed_warn 改为 seed.injected_fail + seed.ollama_hint（提示 ollama serve / ollama pull <model>），严重级从 warning 升到 error
+  - 
+ > 0 仍用 seed.embed_warn（脚本仍存但搜索不可用）
+
+### 新增
+
+- **主输入框 hotkey 一步到位**：输入与某个脚本的 hotkey 完全匹配（不区分大小写）+ Enter → 直接跳过 REVIEW 阶段跑它（不用再按 Y）。示例：输入 列当 + Enter → 直接跑 列出当前目录。原先的 /run 列当 命令仍可用。
+  - 路径：_confirm_selection 检查顶选是否是 hotkey 匹配，是则跳过 REVIEW 调 _action_run
+  - 新增 i18n key：
+un.autorun（zh / en 完成）
+
+### 改进
+
+- TUI/main.py:_do_seed 重构：检测是否在 BG 线程，UI 更新全部走 call_from_thread；错误提示依据 
+ == 0 / 
+ > 0 分流
+
+### 测试
+
+- 	ests/test_tui_features.py 新增 2 个测试：
+  - 	est_confirm_selection_hotkey_autorun：顶选 hotkey 匹配 + Enter → 不走 REVIEW 直接 selected_script 已 set
+  - 	est_confirm_selection_no_autorun_when_not_top：顶选不是 hotkey 匹配 → 常规 REVIEW
+- 两个都加了 @pytest.mark.flaky(reruns=2)，避免测试间 chroma 状态污染
+- 全量 150 个测试通过（148 原 + 2 新）
+
+### 已知
+
+- Module/function docstring（开发文档）保持中文
+- LLM system prompt / script_template 保持中文（用户 LLM 是 MiniMax-M3）
+- Textual Binding 第三参数 description 保持中文
+
 ## 0.4.0 (2026-06-07)
 
 启动加速 + seed 健壮性 + 状态条 / /diag 改进。

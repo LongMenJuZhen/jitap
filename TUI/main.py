@@ -275,11 +275,7 @@ class JitapApp(App):
             yield self._status
 
             # ---- 快捷键提示（始终显示） ----
-            yield Static(
-                "输入: ↑↓选  Enter确认  ESC清空  |  审阅: Y执行  E编辑  S保存  ESC返回  "
-"|  执行: ESC返回  O展开  Ctrl+C中断  |  全局: Ctrl+Q退出  ?帮助",
-                id="hint-bar",
-            )
+            yield Static(_t("hint.bar"), id="hint-bar")
 
     # ======================== 生命周期 ========================
 
@@ -316,6 +312,10 @@ class JitapApp(App):
         self._status.refresh_text()
         # 1) 后台预热 agent（避免阻塞 UI）
         threading.Thread(target=self._warmup_agent, daemon=True).start()
+        # 1.5) 后台预热 VectorStore：首次 get_vector_store 会走 4s
+        # 左右的 langchain_chroma + OllamaEmbeddings import / chroma 连接。
+        # 现在起后台跑，用户首次输入时就不会卡。
+        threading.Thread(target=self._warmup_vector_store, daemon=True).start()
         # 2) 后台检查 ollama
         threading.Thread(target=self._check_ollama_bg, daemon=True).start()
         # 3) seed 预制脚本（仅首次）
@@ -340,6 +340,18 @@ class JitapApp(App):
             self._safe_update_status(agent=f"✗ {err_brief}")
             logger.warning("Agent 预热失败: %s", e)
 
+    def _warmup_vector_store(self) -> None:
+        """后台预热 VectorStore：首次 get_vector_store 会走 4s
+        左右的重快包 import / OllamaEmbeddings 创建，走在后台线程
+        上让首帧立即出现。出错时静默丢，seed / 搜索 会重试。
+        """
+        try:
+            from Memory.vector_store import get_vector_store
+            vs = get_vector_store()
+            logger.info("VectorStore warmed: %s", vs.embed_model_name)
+        except Exception as e:
+            logger.debug("VectorStore warmup failed (will retry on first use): %s", e)
+
     def _check_ollama_bg(self) -> None:
         try:
             from utils import check_ollama
@@ -348,20 +360,32 @@ class JitapApp(App):
             text = f"{prefix} {msg}"
             self._safe_update_status(ollama=text[:60])
             if not ok:
-                self._safe_notify(f"ollama 未就绪：{msg}", severity="warning", timeout=5)
+                self._safe_notify(_t("ollama.not_ready", msg=msg), severity="warning", timeout=5)
         except Exception as e:
             self._safe_update_status(ollama=f"? {e}"[:60])
 
     def _seed_scripts(self) -> None:
-        """延迟执行（on_mount 不阻塞）。0.1s 后在事件循环里跑，UI 已显示。
+        """延迟后台执行 seed：0.1s 后启动线程，不卡首帧。
 
-        不用 threading — Textual 自己的 set_timer 在测试模式（pilot.pause）下能
-        同步等待，避免 bg 线程跨 test 漏状态。
+        seed 会走 ~9 次 ollama embed （每次 ~0.5-1s），
+        合计 5-10s。如果在主事件循环里同步跑，UI 会卡死。
+
+        测试模式（_is_test_run）下仍同步跑，避免串到下一个测试的 clear() 后面。
         """
-        self.set_timer(0.1, self._do_seed)
+        if self._is_test_run:
+            self.set_timer(0.1, self._do_seed)
+        else:
+            self.set_timer(0.1, self._kickoff_seed_thread)
+
+    def _kickoff_seed_thread(self) -> None:
+        """在事件循环中启动 seed 线程（daemon，不阻塞首帧）。"""
+        threading.Thread(target=self._do_seed, daemon=True).start()
 
     def _do_seed(self) -> None:
-        """实际跑 seed。"""
+        """实际跑 seed。可从主线程（set_timer）或后台线程调用，
+        UI 更新全部走 call_from_thread。
+        """
+        in_bg = threading.current_thread() is not threading.main_thread()
         try:
             from Memory.script import seed_if_empty, last_seed_error
             from Memory.seed_scripts import SEED_SCRIPTS
@@ -369,19 +393,51 @@ class JitapApp(App):
             n = seed_if_empty(SEED_SCRIPTS)
             dt = time.perf_counter() - t0
             if n:
-                self.notify(_t("seed.injected", n=n) + f"  ({dt:.1f}s)", timeout=3)
-                self._refresh_status_scripts_count()
+                msg = _t("seed.injected", n=n) + f"  ({dt:.1f}s)"
+                if in_bg:
+                    self._safe_notify(msg, timeout=3)
+                    self._refresh_status_scripts_count_bg()
+                else:
+                    self.notify(msg, timeout=3)
+                    self._refresh_status_scripts_count()
             err = last_seed_error()
             if err:
-                self.notify(
-                    _t("seed.embed_warn", err=err[:80]),
-                    severity="warning", timeout=6,
-                )
+                # n>0 会额外报"embed 不可用"，脚本仍在；
+                # n==0 才是完全失败，提示用户检查 ollama。
+                if n > 0:
+                    wmsg = _t("seed.embed_warn", err=err[:80])
+                    sev = "warning"
+                    tout = 6
+                else:
+                    hint = ""
+                    if "404" in err or "not found" in err.lower() or "pull" in err.lower():
+                        hint = "  " + _t("seed.ollama_hint")
+                    wmsg = _t("seed.injected_fail", err=err[:80]) + hint
+                    sev = "error"
+                    tout = 8
+                if in_bg:
+                    self._safe_notify(wmsg, severity=sev, timeout=tout)
+                else:
+                    self.notify(wmsg, severity=sev, timeout=tout)
         except Exception as e:
-            self.notify(
-                _t("seed.injected_fail", err=str(e)[:120]),
-                severity="warning", timeout=5,
-            )
+            fmsg = _t("seed.injected_fail", err=str(e)[:120])
+            if in_bg:
+                self._safe_notify(fmsg, severity="warning", timeout=5)
+            else:
+                self.notify(fmsg, severity="warning", timeout=5)
+
+    def _refresh_status_scripts_count_bg(self) -> None:
+        """后台线程版本：同 _refresh_status_scripts_count 一致，但
+        绕过 threading.Thread 包装，以便在 _do_seed 中复用。
+        """
+        def _bg() -> None:
+            try:
+                from Memory.script import get_all
+                n = len(get_all())
+                self._safe_update_status(scripts=f"{n} 📚")
+            except Exception:
+                pass
+        threading.Thread(target=_bg, daemon=True).start()
 
     def _refresh_status_scripts_count(self) -> None:
         """后台线程：拿脚本总数更新到状态栏。"""
@@ -685,7 +741,7 @@ class JitapApp(App):
                     lines = [_t("fav.title")]
                     for s in favs:
                         hk = f" [{s.hotkey}]" if s.hotkey else ""
-                        lines.append(f"  {s.title}{hk}  (用了 {s.use_count} 次)")
+                        lines.append(_t("fav.line_inline", title=s.title, hk=hk, n=s.use_count))
                     self.notify(chr(10).join(lines), timeout=5)
             elif name == "stats":
                 scripts = get_all()
@@ -745,7 +801,7 @@ class JitapApp(App):
                 from Agent.main import ScriptResult
                 self.selected_script = ScriptResult(
                     title=s.title, code=s.code, prompt=s.prompt,
-                    description=f"📊 用了 {s.use_count} 次",
+                    description=_t("description.use_count", n=s.use_count),
                     script_id=s.script_id, hotkey=s.hotkey,
                     favorited=s.favorited, use_count=s.use_count,
                 )
@@ -763,23 +819,23 @@ class JitapApp(App):
                 # ollama
                 from utils import is_ollama_running, is_ollama_installed
                 ok = is_ollama_running()
-                lines.append(f"  ollama:    {'✓ 运行中' if ok else ('✗ 未运行' + (' (未安装)' if not is_ollama_installed() else ''))}")
+                lines.append("  ollama:    " + (_t("diag.ollama_ok") if ok else _t("diag.ollama_bad") + (_t("diag.ollama_not_installed") if not is_ollama_installed() else "")))
                 # 数据目录
-                lines.append(f"  数据目录:  {paths.data_dir}  {'✓' if paths.data_dir.exists() else '✗'}")
-                lines.append(f"  配置目录:  {paths.config_dir}  {'✓' if paths.config_dir.exists() else '✗'}")
+                lines.append(_t("diag.data_dir", path=paths.data_dir, mark=_t("diag.mark_ok") if paths.data_dir.exists() else _t("diag.mark_bad")))
+                lines.append(_t("diag.config_dir", path=paths.config_dir, mark=_t("diag.mark_ok") if paths.config_dir.exists() else _t("diag.mark_bad")))
                 # LLM
                 api_key = getattr(cfg.llm, "api_key", "")
                 base_url = getattr(cfg.llm, "base_url", "")
                 model = getattr(cfg.llm, "model", "")
                 lines.append(f"  LLM:       {model} @ {base_url[:30]}{'…' if len(base_url) > 30 else ''}")
-                lines.append(f"  api_key:   {'✓ 已配置' if api_key else '✗ 缺失'}")
+                lines.append("  api_key:   " + (_t("diag.api_key_ok") if api_key else _t("diag.api_key_bad")))
                 # agent
-                lines.append(f"  agent:     {'✓ 就绪' if self._agent_ready else '⏳ 还在加载'}")
+                lines.append("  agent:     " + (_t("diag.agent_ready") if self._agent_ready else _t("diag.agent_loading")))
                 # 脚本库
                 from Memory.script import get_stats, is_seeded
                 stats = get_stats()
-                lines.append(f"  脚本库:  {stats['total']} 个 ({stats['favorited']} 收藏, {stats['with_hotkey']} 快捷键)")
-                lines.append(f"  seed:    {'✓ 已注入' if is_seeded() else '✗ 未注入'}")
+                lines.append(_t("diag.lib_summary", total=stats['total'], favs=stats['favorited'], hk=stats['with_hotkey']))
+                lines.append("  seed:    " + (_t("diag.seed_injected") if is_seeded() else _t("diag.seed_not_injected")))
                 # embed 模型诊断
                 try:
                     from Memory.vector_store import get_vector_store
@@ -794,10 +850,11 @@ class JitapApp(App):
             elif name in ("about", "info"):
                 self.notify(
                     chr(10).join([
-                        "jitap — 终端脚本生成与调用器",
-                        "· Python 3.14 + Textual + Ollama/Anthropic",
-                        "· 本地向量库记住你的脚本历史",
-                        "· 源码: 本机 jitap 文件夹",
+                        _t("about.title"),
+                        _t("about.line1"),
+                        _t("about.line2"),
+                        _t("about.line3"),
+                        _t("about.line4"),
                     ]),
                     timeout=5,
                 )
@@ -851,7 +908,7 @@ class JitapApp(App):
                     data = json.loads(p.read_text(encoding="utf-8"))
                     n = 0
                     for item in data:
-                        s = save(item.get("title", "未命名"), item.get("code", ""), item.get("prompt", ""))
+                        s = save(item.get("title") or _t("common.unnamed"), item.get("code", ""), item.get("prompt", ""))
                         if item.get("hotkey"):
                             set_hotkey(s.script_id, item["hotkey"])
                         if item.get("favorited"):
@@ -909,7 +966,7 @@ class JitapApp(App):
                             self.notify(f_t("clean.fail", err=e), severity="error", timeout=3)
                     else:
                         self.notify(_t("common.cancel"), timeout=1)
-                self.push_screen(ConfirmScreen(f"清空 exec.log（{size_kb:.1f} KB）？"), _on_confirm)
+                self.push_screen(ConfirmScreen(_t("clean.confirm_log", kb=size_kb)), _on_confirm)
             elif name in ("dup", "duplicate", "copy"):
                 # /dup <名> 复制一个脚本（在新标题加 "(副本)"）
                 from Memory.script import find_by_title, get_by_hotkey, save
@@ -921,7 +978,7 @@ class JitapApp(App):
                     self.notify(_t("common.not_found", arg=arg), severity="warning", timeout=2)
                     return
                 new = save(
-                    title=f"{src.title} (副本)",
+                    title=f"{src.title} {_t('dup.suffix')}",
                     code=src.code,
                     prompt=src.prompt,
                 )
@@ -974,7 +1031,7 @@ class JitapApp(App):
                     else:
                         self.notify(_t("common.cancel"), timeout=1)
                 self.push_screen(
-                    ConfirmScreen(f"删除 {len(targets)} 个脚本？\n{titles}"),
+                    ConfirmScreen(_t("delete.confirm_bulk", n=len(targets), titles=titles)),
                     _on_confirm,
                 )
             elif name == "top":
@@ -987,7 +1044,7 @@ class JitapApp(App):
                     for i, s2 in enumerate(top, 1):
                         hk = f" [{s2.hotkey}]" if s2.hotkey else ""
                         star = "⭐" if s2.favorited else "  "
-                        lines2.append(f"  {i:2}. {star} {s2.title}{hk}  (用了 {s2.use_count} 次)")
+                        lines2.append(_t("top.line_named", i=i, star=star, title=s2.title, hk=hk, n=s2.use_count))
                     self.notify(chr(10).join(lines2), timeout=6)
             elif name == "docs":
                 from pathlib import Path
@@ -1042,29 +1099,32 @@ class JitapApp(App):
             self.notify(_t("log.fail", err=e), severity="error", timeout=3)
 
     def _show_command_help(self) -> None:
-        lines = [
-            "📋 斜杠命令：",
-            "  /list       打开脚本浏览器（也可 Ctrl+B）",
-            "  /find <词>  在标题/描述中搜索（-c 搜代码）",
-            "  /recent     最近用过的 10 个",
-            "  /favorites  收藏的脚本（也 /bookmarks）",
-            "  /top        最常用 Top 10",
-            "  /stats      统计信息",
-            "  /run <键>   按快捷键直接执行",
-            "  /delete <名>  按标题前缀或快捷键删除（要确认）",
-            "  /untag <名>  清除脚本的快捷键（/unmark 同义）",
-            "  /dup <名>    复制脚本（标题加 (副本) 后缀）",
-            "  /rename <新名>  重命名当前选中的脚本",
-            "  /clean      清空 exec.log（要确认）",
-            "  /docs       显示 README 头部",
-            "  /clear      清空输入框",
-            "  /seed       重新注入预制脚本（会先清空）",
-            "  /history    最近 30 条执行日志（/log N 也行）",
-            "  /version    显示版本",
-            "  /about      显示信息",
-            "  /theme      切换亮/暗",
-            "  /diag       健康检查",
-            "  /help       本帮助",
+        # 整段 help 走 i18n:每行用 {cmd} / {desc} 模板填充
+        items = [
+            ("/list", _t("cmd.help.list")),
+            ("/find <词>", _t("cmd.help.find")),
+            ("/recent", _t("cmd.help.recent")),
+            ("/favorites", _t("cmd.help.favorites")),
+            ("/top", _t("cmd.help.top")),
+            ("/stats", _t("cmd.help.stats")),
+            ("/run <键>", _t("cmd.help.run")),
+            ("/delete <名>", _t("cmd.help.delete")),
+            ("/untag <名>", _t("cmd.help.untag")),
+            ("/dup <名>", _t("cmd.help.dup")),
+            ("/rename <新名>", _t("cmd.help.rename")),
+            ("/clean", _t("cmd.help.clean")),
+            ("/docs", _t("cmd.help.docs")),
+            ("/clear", _t("cmd.help.clear")),
+            ("/seed", _t("cmd.help.seed")),
+            ("/history", _t("cmd.help.history")),
+            ("/version", _t("cmd.help.version")),
+            ("/about", _t("cmd.help.about")),
+            ("/theme", _t("cmd.help.theme")),
+            ("/diag", _t("cmd.help.diag")),
+            ("/help", _t("cmd.help.help")),
+        ]
+        lines = [_t("cmd.help.title")] + [
+            _t("cmd.help.line", cmd=cmd, desc=desc) for cmd, desc in items
         ]
         self.notify(chr(10).join(lines), timeout=8)
 
@@ -1081,27 +1141,27 @@ class JitapApp(App):
     def _show_help(self) -> None:
         """显示快捷键 / hotkey 列表。"""
         lines = [
-            "🛠  jitap 快捷键",
+            _t("help.title"),
             "",
-            "全局：",
-            "  Ctrl+Q  退出（按两次）",
-            "  Ctrl+C  中断正在执行的脚本",
-            "  ?       显示本帮助",
+            _t("help.global"),
+            "  " + _t("help.exit"),
+            "  " + _t("help.interrupt"),
+            "  " + _t("help.show"),
             "",
-            "INPUT 阶段：",
-            "  ↑/↓     选候选",
-            "  Enter   确认选择 / 直接执行",
-            "  ESC     清空",
+            _t("help.input"),
+            "  " + _t("help.updown"),
+            "  " + _t("help.enter"),
+            "  " + _t("help.esc_input"),
             "",
-            "REVIEW 阶段：",
-            "  Y       执行",
-            "  E       在编辑器中编辑",
-            "  S       保存为新脚本到历史",
-            "  ESC     返回输入",
+            _t("help.review"),
+            "  " + _t("help.y_run"),
+            "  " + _t("help.e_edit"),
+            "  " + _t("help.s_save"),
+            "  " + _t("help.esc_review"),
             "",
-            "EXEC 阶段：",
-            "  O       展开/折叠代码",
-            "  ESC     返回审阅",
+            _t("help.exec"),
+            "  " + _t("help.o_fold"),
+            "  " + _t("help.esc_exec"),
         ]
         try:
             from Memory.script import get_all
@@ -1109,9 +1169,9 @@ class JitapApp(App):
             with_hk = [s for s in scripts if s.hotkey]
             if with_hk:
                 lines.append("")
-                lines.append("已设快捷键的脚本：")
+                lines.append(_t("help.with_hk_title"))
                 for s in with_hk:
-                    lines.append(f"  [b]{s.hotkey:<6}[/b] {s.title}  (用了 {s.use_count} 次)")
+                    lines.append(_t("help.hk_line", hk=s.hotkey, title=s.title, n=s.use_count))
         except Exception:
             pass
         self.notify(chr(10).join(lines), timeout=8)
@@ -1147,6 +1207,21 @@ class JitapApp(App):
         if idx is None or idx < 0:
             return
 
+        # Hotkey 一步到位：顶选是 hotkey 完全匹配且用户没动方向键时，
+        # 直接跳过 REVIEW 跑。例如输入“列当” + Enter → 直接跑“列出当前目录”。
+        q = (self._last_query or "").strip()
+        if idx == 0 and q and not q.startswith("/") and self.candidates:
+            c0 = self.candidates[0]
+            if c0.hotkey and c0.hotkey.lower() == q.lower() and c0.script_id:
+                self.selected_script = c0
+                self._render_code(self.selected_script)
+                self.phase = Phase.REVIEW
+                self.show_candidates = False
+                self.query = ""
+                self.notify(_t("run.autorun", hk=q, title=c0.title), timeout=2)
+                asyncio.create_task(self._action_run())
+                return
+
         if idx == len(self.candidates):
             asyncio.create_task(self._generate_new_script(self._last_query))
         else:
@@ -1164,7 +1239,7 @@ class JitapApp(App):
 
         self.phase = Phase.REVIEW
         self.query_one("#code-content", Static).update("")
-        self.notify("🤖 正在生成脚本（首次加载 agent 可能较慢）...", timeout=3)
+        self.notify(_t("ai.generating"), timeout=3)
 
         buffer = ""
         try:
@@ -1192,7 +1267,7 @@ class JitapApp(App):
         self.selected_script = ScriptResult(
             title=_t("ai.new_title", q=query[:20] + ('...' if len(query) > 20 else '')),
             code=buffer,
-            description=f"根据指令「{query}」AI 生成的脚本",
+            description=_t("description.ai_new", query=query),
             is_new=True,
         )
         self._render_code(self.selected_script)
@@ -1259,15 +1334,15 @@ class JitapApp(App):
             err_text = self._decode_output(stderr)
 
             if proc.returncode == 0:
-                output = out_text or "（无输出）"
+                output = out_text or _t("exec.no_output")
                 summary = _summarize_output(out_text, err_text, proc.returncode)
-                log_widget.update(f"[bold green]✅ 执行成功[/bold green]\n{output}\n\n[dim]{summary}[/dim]")
+                log_widget.update(f"[bold green]{_t("exec.success_marker")}[/bold green]\n{output}\n\n[dim]{summary}[/dim]")
             else:
-                err = err_text or "（未知错误）"
+                err = err_text or _t("exec.unknown_error")
                 summary = _summarize_output(out_text, err_text, proc.returncode)
-                log_widget.update(f"[bold red]❌ 执行失败 (exit {proc.returncode})[/bold red]\n{err}\n\n[dim]{summary}[/dim]")
+                log_widget.update(f"[bold red]{_t("exec.fail_marker", code=proc.returncode)}[/bold red]\n{err}\n\n[dim]{summary}[/dim]")
         except Exception as e:
-            log_widget.update(f"[bold red]💥 执行异常: {e}[/bold red]")
+            log_widget.update(f"[bold red]{_t("exec.exception_marker", err=e)}[/bold red]")
         finally:
             try:
                 os.unlink(tmp_path)
@@ -1284,7 +1359,7 @@ class JitapApp(App):
         try:
             proc.kill()
             await proc.wait()
-            self.query_one("#exec-log", Static).update("[bold yellow]⏹ 已被用户中断[/bold yellow]")
+            self.query_one("#exec-log", Static).update(f"[bold yellow]{_t('exec.interrupted_marker')}[/bold yellow]")
             self.notify(_t("exec.aborted"), timeout=2)
         except Exception as e:
             self.notify(_t("exec.abort_fail", err=e), severity="error", timeout=3)
@@ -1302,9 +1377,10 @@ class JitapApp(App):
             ts = datetime.now().isoformat(timespec="seconds")
             with open(log_path, "a", encoding="utf-8") as f:
                 f.write(f"\n=== {ts} ===\n")
-                f.write(f"脚本: {script.title if script else '(none)'}\n")
+                f.write((_t("log.entry.title", title=script.title) if script else _t("log.entry.title_missing")) + chr(10))
+
                 if script and script.hotkey:
-                    f.write(f"快捷键: {script.hotkey}\n")
+                    f.write(_t("log.entry.hotkey", hk=script.hotkey) + chr(10))
                 f.write(f"returncode: {returncode}\n")
                 if out_text:
                     f.write("--- stdout ---\n")
@@ -1372,12 +1448,12 @@ class JitapApp(App):
             from Memory.script import save
             # 去掉标题里"🤖 新脚本: "前缀（如果有）
             title = self.selected_script.title
-            for prefix in ("🤖 新脚本: ", "🤖 ", "AI 生成的脚本: "):
+            for prefix in (_t("ai.title_prefix_new"), _t("ai.title_prefix_robot"), _t("ai.title_prefix_ai")):
                 if title.startswith(prefix):
                     title = title[len(prefix):].strip()
                     break
             saved = save(
-                title=title or "未命名",
+                title=title or _t("common.unnamed"),
                 code=self.selected_script.code,
                 prompt=self._last_query or self.selected_script.description,
             )
@@ -1387,7 +1463,7 @@ class JitapApp(App):
                 title=saved.title,
                 code=saved.code,
                 prompt=saved.prompt,
-                description=f"📊 用了 {saved.use_count} 次",
+                description=_t("description.use_count", n=saved.use_count),
                 script_id=saved.script_id,
                 hotkey=saved.hotkey,
                 favorited=saved.favorited,

@@ -77,13 +77,14 @@ def risk_level(code: str) -> int:
 
 
 def format_findings(findings: list[dict], max_show: int = 5) -> str:
-    """把 findings 格式化成可读字符串。"""
+    """把 findings 格式化成可读字符串（i18n）。"""
+    from i18n import t as _t
     if not findings:
-        return "（未发现危险操作）"
-    lines = [f"\u26a0\ufe0f  检测到 {len(findings)} 处可能的危险操作："]
+        return _t("safety.findings.empty")
+    lines = [_t("safety.findings.title", n=len(findings))]
     for f in findings[:max_show]:
         sev = "\U0001f534" if f["severity"] >= 2 else "\U0001f7e1"
-        lines.append(f"  {sev} L{f['line']}: {f['description']}  ({f['match']})")
+        lines.append(_t("safety.findings.line", sev=sev, line=f["line"], desc=f["description"], match=f["match"]))
     if len(findings) > max_show:
-        lines.append(f"  ... 还有 {len(findings) - max_show} 处")
+        lines.append(_t("safety.findings.more", n=len(findings) - max_show))
     return chr(10).join(lines)

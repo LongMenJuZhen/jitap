@@ -382,6 +382,7 @@ def test_untag_no_arg(tmp_data_dir):
 
 
 def test_dup_by_hotkey(tmp_data_dir):
+    from i18n import t as _i18n_t
     """/dup 按快捷键复制。"""
     from Memory.script import clear, save, set_hotkey, get_by_hotkey, get_all
     clear()
@@ -399,10 +400,11 @@ def test_dup_by_hotkey(tmp_data_dir):
     scripts = get_all()
     titles = {s.title for s in scripts}
     assert "PDF 提取" in titles
-    assert "PDF 提取 (副本)" in titles
+    assert "PDF 提取 " + _i18n_t("dup.suffix") in titles
 
 
 def test_dup_by_title(tmp_data_dir):
+    from i18n import t as _i18n_t
     """/dup 按标题复制。"""
     from Memory.script import clear, save, get_all
     clear()
@@ -419,7 +421,7 @@ def test_dup_by_title(tmp_data_dir):
     # 应有 "Hello" 和 "Hello (副本)"
     titles = [s.title for s in get_all() if s.title.startswith("Hello")]
     assert "Hello" in titles
-    assert "Hello (副本)" in titles
+    assert "Hello " + _i18n_t("dup.suffix") in titles
 
 
 def test_dup_unknown(tmp_data_dir):
@@ -503,3 +505,118 @@ def test_i18n_translate_basic():
     assert "frequent" in en_result.lower() or "used" in en_result.lower()
     # 缺失 key 返回 key 本身
     assert t("nonexistent.key") == "nonexistent.key"
+
+
+
+# ---------- i18n round 2: 验证新 key 都被翻译 ----------
+
+def test_i18n_keys_aligned():
+    """zh 和 en 的 key 集必须完全一致。"""
+    from locales import zh, en
+    zh_keys = set(zh.MESSAGES.keys())
+    en_keys = set(en.MESSAGES.keys())
+    missing_en = zh_keys - en_keys
+    missing_zh = en_keys - zh_keys
+    assert not missing_en, f"zh 有但 en 没有: {sorted(missing_en)}"
+    assert not missing_zh, f"en 有但 zh 没有: {sorted(missing_zh)}"
+
+
+def test_i18n_round2_keys_exist():
+    """round 2 补的 key 在两个 locale 都存在且非空。"""
+    from locales import zh, en
+    for k in [
+        "ai.generating",
+        "description.use_count",
+        "description.ai_new",
+        "cmd.help.title",
+        "cmd.help.line",
+        "help.title",
+        "help.global",
+        "help.exit",
+        "help.input",
+        "help.review",
+        "help.exec",
+        "help.hk_line",
+        "exec.success_marker",
+        "exec.fail_marker",
+        "exec.exception_marker",
+        "exec.interrupted_marker",
+        "ollama.install.windows",
+        "ollama.install.macos",
+        "ollama.install.arch",
+        "ollama.install.linux_known",
+        "ollama.install.linux_unknown",
+        "safety.findings.empty",
+        "safety.findings.title",
+        "safety.findings.line",
+        "safety.findings.more",
+    ]:
+        assert k in zh.MESSAGES and zh.MESSAGES[k], f"zh 缺/空: {k}"
+        assert k in en.MESSAGES and en.MESSAGES[k], f"en 缺/空: {k}"
+
+
+def test_i18n_no_chinese_in_english():
+    """英文 locale 不应混入中文（CJK 范围）。"""
+    import re
+    from locales import en
+    cjk_pat = re.compile(r'[\u4e00-\u9fff]')
+    for k, v in en.MESSAGES.items():
+        assert not cjk_pat.search(v), f"en.{k} 含中文: {v!r}"
+
+
+def test_i18n_description_translates(tmp_data_dir):
+    """description.use_count 跟当前语言走。"""
+    from i18n import t, set_lang
+    set_lang("zh")
+    assert "用了" in t("description.use_count", n=3)
+    set_lang("en")
+    assert "Used" in t("description.use_count", n=3)
+    set_lang("zh")  # 复位
+
+
+def test_i18n_exec_markers_translate():
+    """exec.*_marker 跟当前语言走。"""
+    from i18n import t, set_lang
+    set_lang("zh")
+    assert "成功" in t("exec.success_marker")
+    set_lang("en")
+    assert "Success" in t("exec.success_marker")
+    set_lang("zh")
+
+
+def test_i18n_ollama_install_hints(tmp_data_dir):
+    """_ollama_install_hint 跟当前语言走。"""
+    from i18n import set_lang
+    import utils
+    set_lang("en")
+    # 强制走到不同分支
+    import sys as _sys
+    orig = _sys.platform
+    try:
+        _sys.platform = "win32"
+        out = utils._ollama_install_hint()
+        assert "Windows" in out
+        assert "winget" in out
+        _sys.platform = "linux"
+        out = utils._ollama_install_hint()
+        # Linux 分支会查包管理器，可能返回 linux_known 或 linux_unknown
+        assert "Linux" in out
+    finally:
+        _sys.platform = orig
+    set_lang("zh")
+    _sys.platform = "win32"
+    out = utils._ollama_install_hint()
+    assert "Windows" in out or "winget" in out
+
+
+def test_i18n_safety_findings_translate():
+    """format_findings 跟当前语言走。"""
+    from i18n import set_lang
+    from Memory.safety import format_findings
+    set_lang("zh")
+    out = format_findings([])
+    assert "未发现" in out
+    set_lang("en")
+    out = format_findings([])
+    assert "No dangerous" in out or "dangerous" in out.lower()
+    set_lang("zh")

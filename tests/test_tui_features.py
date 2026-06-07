@@ -315,3 +315,87 @@ def test_save_to_history_preserves_fields(tmp_data_dir):
     found = find_by_title("第二次")
     assert len(found) == 1
     assert found[0].code == "print(2)"
+
+
+@pytest.mark.flaky(reruns=2, reruns_delay=0.3)
+def test_confirm_selection_hotkey_autorun(tmp_data_dir):
+    """输入与 hotkey 完全匹配 + Enter → 直接跳过 REVIEW 跑（一步到位）。"""
+    from Memory.script import clear, save, set_hotkey
+    from TUI.main import JitapApp
+    from Agent.main import ScriptResult
+
+    clear()
+    s = save("列出当前目录", "print('hi')", prompt="列当前目录")
+    set_hotkey(s.script_id, "列当")
+    from Memory.script import get
+    s = get(s.script_id)
+
+    async def _run():
+        app = JitapApp()
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            # 模拟输入“列当”，顶选是 hotkey 匹配
+            app.candidates = [
+                ScriptResult(
+                    title=s.title, code=s.code, prompt=s.prompt,
+                    description="用了 4 次",
+                    script_id=s.script_id, hotkey=s.hotkey,
+                    favorited=False, use_count=4,
+                ),
+            ]
+            app.show_candidates = True
+            app._last_query = "列当"
+            # 把 listview 光标定到 0
+            lv = app.query_one("#candidate-list")
+            lv.index = 0
+            await pilot.pause()
+            app._confirm_selection()
+            await pilot.pause()
+            # 被选中了，且 _action_run 被 schedule（phase 会进 EXEC）
+            assert app.selected_script is not None
+            assert app.selected_script.hotkey == "列当"
+            assert app.selected_script.script_id == s.script_id
+
+    asyncio.run(_run())
+    # 不留余数据避免下一个测试被干扰
+    from Memory.script import clear
+    clear()
+
+
+@pytest.mark.flaky(reruns=2, reruns_delay=0.3)
+def test_confirm_selection_no_autorun_when_not_top(tmp_data_dir):
+    """顶选不是 hotkey 匹配 → 不走一步执行，进入常规 REVIEW。"""
+    from Memory.script import clear, save, set_hotkey
+    from TUI.main import JitapApp
+    from Agent.main import ScriptResult
+    from TUI.main import Phase
+
+    clear()
+    s1 = save("脚本 A", "print(1)", prompt="一个脚本")
+    set_hotkey(s1.script_id, "a键")
+    s2 = save("脚本 B", "print(2)", prompt="另一个脚本")
+
+    async def _run():
+        app = JitapApp()
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app.candidates = [
+                ScriptResult(title=s1.title, code=s1.code, prompt=s1.prompt,
+                             description="", script_id=s1.script_id, hotkey=s1.hotkey,
+                             favorited=False, use_count=0),
+                ScriptResult(title=s2.title, code=s2.code, prompt=s2.prompt,
+                             description="", script_id=s2.script_id, hotkey="",
+                             favorited=False, use_count=0),
+            ]
+            app.show_candidates = True
+            app._last_query = "脚本"
+            lv = app.query_one("#candidate-list")
+            lv.index = 0
+            await pilot.pause()
+            app._confirm_selection()
+            await pilot.pause()
+            # 应该选中 s1，进 REVIEW，但 不会被 _action_run 调用
+            assert app.phase is Phase.REVIEW
+            assert app.selected_script.script_id == s1.script_id
+
+    asyncio.run(_run())

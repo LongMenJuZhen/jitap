@@ -49,38 +49,39 @@ def _detect_linux_pkg_manager() -> str | None:
 
 
 def _ollama_install_hint() -> str:
-    """根据系统给出 ollama 安装提示。"""
+    """根据系统给出 ollama 安装提示（i18n）。"""
+    from i18n import t as _t
     if sys.platform == "win32":
-        return "Windows: winget install Ollama.Ollama，或从 https://ollama.com/download 下载安装"
+        return _t("ollama.install.windows")
     if sys.platform == "darwin":
-        return "macOS: brew install ollama，或从 https://ollama.com/download 下载安装"
+        return _t("ollama.install.macos")
     # Linux
     pm = _detect_linux_pkg_manager()
     if pm == "pacman":
-        return "Arch Linux: sudo pacman -S ollama"
-    return (
-        "Linux: 请到 https://ollama.com/download 查看对应发行版的安装方式；"
-        f"（检测到包管理器：{pm or '未知'}）"
-    )
+        return _t("ollama.install.arch")
+    if pm:
+        return _t("ollama.install.linux_known", pm=pm)
+    return _t("ollama.install.linux_unknown")
 
 
 def check_ollama(url: str = "http://localhost:11434") -> tuple[bool, str]:
     """
-    综合检查 ollama 状态。
+    综合检查 ollama 状态（i18n）。
 
     Returns:
         (ok, message)
     """
+    from i18n import t as _t
     # 先看服务在不在跑（PATH 里没有 ollama 但服务在跑的情况，比如 daemon）
     if is_ollama_running(url):
-        return True, "ollama 正在运行"
+        return True, _t("ollama.status.running")
 
     # 服务没起，再看命令有没有
     if is_ollama_installed():
-        return False, "ollama 已安装但未运行，请执行 `ollama serve` 启动"
+        return False, _t("ollama.status.installed_not_running")
 
     # 都没有
-    return False, f"未检测到 ollama。{_ollama_install_hint()}"
+    return False, _t("ollama.status.not_detected", hint=_ollama_install_hint())
 
 
 def ensure_ollama(warn_only: bool = True) -> bool:
