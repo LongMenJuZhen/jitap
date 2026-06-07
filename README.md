@@ -18,6 +18,8 @@ jitap 是一个本地优先的 TUI 应用：你在输入框用中文描述想做
 - ⚠️ **危险检测** — 执行前扫描 `rm -rf` / `shutil.rmtree` 等模式，高危操作要二次确认
 - 🛠 **斜杠命令** — `/list` `/find` `/recent` `/stats` `/run <快捷键>` 等
 - 🪟 **可中断** — `Ctrl+C` 中断正在执行的脚本，`Esc` 取消 AI 生成
+- 👋 **欢迎提示** — 首次启动展示键位速查
+- 📜 **执行日志** — 每次执行落 `<data_dir>/exec.log`，自动轮转（>1MB）
 
 ## 安装
 
@@ -84,6 +86,7 @@ uv run textual run --dev TUI/main.py:JitapApp
 | `Esc` | REVIEW / EXEC | 返回输入（AI 生成时会取消） |
 | `Ctrl+B` | 任何 | 打开脚本浏览器 |
 | `Ctrl+Q` | 任何 | 退出（按两次） |
+| `Ctrl+L` | 任何 | 清空执行日志视图 |
 | `?` | INPUT | 帮助（含已设快捷键的脚本） |
 
 ### 斜杠命令
@@ -91,11 +94,21 @@ uv run textual run --dev TUI/main.py:JitapApp
 | 命令 | 作用 |
 |---|---|
 | `/list` | 打开脚本浏览器（= Ctrl+B） |
-| `/find <词>` | 在标题/描述中搜索 |
+| `/find <词>` | 在标题/描述中搜索（`-c` 搜代码） |
 | `/recent` | 最近用过的 10 个 |
-| `/favorites` | 收藏的脚本 |
+| `/favorites` | 收藏的脚本（`/bookmarks` 同义） |
+| `/top` | 最常用 Top 10 |
 | `/stats` | 统计信息 |
 | `/run <快捷键>` | 按快捷键直接执行 |
+| `/delete <名>` | 按标题前缀或快捷键删除（要确认） |
+| `/untag <名>` | 清除脚本的快捷键 |
+| `/rename <新名>` | 重命名当前选中的脚本 |
+| `/clean` | 清空 `exec.log`（要确认） |
+| `/log [N]` | 最近 N 条执行日志（默认 20） |
+| `/docs` | 显示 README 头部 |
+| `/diag` | 健康检查（ollama / 数据目录 / agent / 脚本库） |
+| `/version` | 显示版本 |
+| `/theme` | 切换亮/暗 |
 | `/clear` | 清空输入框 |
 | `/help` | 斜杠命令帮助 |
 
@@ -127,6 +140,10 @@ uv run pytest                    # 全部
 uv run pytest tests/test_X.py    # 单文件
 uv run pytest -k pattern         # 按名字过滤
 ```
+
+## 0.2.0 变更
+
+详见 [CHANGELOG.md](CHANGELOG.md)。
 
 ## 缺陷反馈
 

@@ -1,4 +1,41 @@
-# Changelog
+## 0.2.0 (2026-06-07)
+
+第二轮改进：缺陷修复 + 体验优化。
+
+### 新增
+
+- 4 个斜杠命令：`/clean` 清空 exec.log、`/delete <名>` 按前缀/快捷键删除、`/top` Top 10、`/docs` 显示 README 头部
+- `/bookmarks` / `/bm` 作为 `/favorites` 的别名
+- `/log <N>` 显示执行日志（默认 20 行）
+- `/untag` / `/unmark` 清除脚本的快捷键
+- `Ctrl+L` 清空执行日志视图
+- `WelcomeModal` 首次启动展示
+- `exec.log` 自动轮转（>1MB 或 >3000 行）
+- 状态条加脚本数（`12 📚`）
+- 候选列表加 `🔥` 标签（use_count≥3）
+- `Memory.script` 加 `get_top` / `find_by_title` / `delete_by_title` API
+- `jitap_version.py` 读 pyproject 里的版本（不再硬编码）
+- `propose_hotkey(compact=True)` 跳过常见连接词（的/了/把/...）的模式
+
+### 修复
+
+- `utils.is_ollama_running` 兼容 `base_url` 带 `/v1` 后缀
+- `lib.py` PyPI User-Agent typo `jita` → `jitap`，且改用 `logger` 而非 `print`
+- `lib.prefer_packages` 改用 `get_config()`（替代 deprecated `get_settings()`）
+- `TUI/main.py._safe_update_status` / `_safe_notify` 加 `_loop_alive` 检查，事件循环关闭后不再产生 `coroutine was never awaited` warning
+- `HotkeyModal` 删除 11 行引用不存在的 `self._status` 死代码
+- `Agent/prompt/scrpit_template.py` 改名 `script_template.py` + 填充三段式模板内容
+- `TUI.watch_query` 加 0.15s 防抖，避免每个字符都 query Chroma
+
+### 改进
+
+- 安装 `pytest-rerunfailures`，把 4 个已知的 flaky modal 测试加上 `@pytest.mark.flaky(reruns=3)`
+- 错误处理：`/log abc` 这种 N 非数字会友好提示
+
+### 测试
+
+- 99 → 127 个测试（+28 个新增）
+- 1 个 warning 残留（chromadb 内部 deprecation，无影响）
 
 ## 0.1.0 (2026-06-07)
 

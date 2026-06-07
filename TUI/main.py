@@ -36,7 +36,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.reactive import reactive
 from textual.widgets import Button, Input, Label, ListItem, ListView, Static
 
-from Agent.main import Agent, ScriptResult
+# Agent 和 ScriptResult 改为 method 内 lazy import（避免启动时拉 anthropic）
 from TUI.screens import (
     ConfirmScreen,
     HotkeyModal,
@@ -224,12 +224,12 @@ class JitapApp(App):
         self._agent = None
         self._query_timer = None
 
-    @property
-    def agent(self) -> Agent:
-        """懒加载 Agent，线程安全。首次访问会有 ~3s 阻塞（导入 anthropic）。"""
+    def _get_agent(self):
+        """懒加载 Agent（避免启动时 import anthropic）。线程安全。"""
         if self._agent is None:
             with self._agent_lock:
                 if self._agent is None:
+                    from Agent.main import Agent
                     self._agent = Agent()
                     self._agent_ready = True
         return self._agent
@@ -451,7 +451,7 @@ class JitapApp(App):
             # agent 还没准备好，先空着
             return
         try:
-            self.candidates = self.agent.search_history(query)
+            self.candidates = self._get_agent().search_history(query)
             self.show_candidates = True
         except Exception as e:
             self.notify(f"搜索历史失败：{e}", severity="warning", timeout=3)
@@ -675,7 +675,7 @@ class JitapApp(App):
                     if not self._agent_ready:
                         self.notify("agent 还在加载，请稍候", severity="warning", timeout=2)
                         return
-                    results = self.agent.search_history(kw)
+                    results = self._get_agent().search_history(kw)
                     if not results:
                         self.notify(f"没找到匹配「{kw}」的脚本", timeout=2)
                     else:
@@ -1077,7 +1077,7 @@ class JitapApp(App):
 
         buffer = ""
         try:
-            async for chunk in self.agent.generate_script(query):
+            async for chunk in self._get_agent().generate_script(query):
                 buffer += chunk
                 # 过滤掉内部控制标签
                 if chunk.startswith("__") and "__" in chunk[2:]:

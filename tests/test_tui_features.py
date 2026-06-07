@@ -30,9 +30,9 @@ def test_jitap_app_lazy_agent(tmp_data_dir):
     from TUI.main import JitapApp
     app = JitapApp()
     assert app._agent is None
-    assert hasattr(app, "agent")  # property
+    assert hasattr(app, "_get_agent")  # method
     # 第一次访问才会构造
-    a = app.agent
+    a = app._get_agent()
     assert app._agent is a
     assert app._agent_ready is True
 
