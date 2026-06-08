@@ -7,7 +7,9 @@ LibMemory 用 'package_index'，Memory.script 用 'script_index'。
 
 from __future__ import annotations
 
+import json
 import logging
+import urllib.request
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -22,13 +24,23 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_OLLAMA_BASE = "http://localhost:11434"
+
+
+def _ollama_api(path: str, *, timeout: float = 2.0) -> dict | None:
+    """GET ollama REST API，失败（服务未起 / 超时 / 网络）返回 None。"""
+    try:
+        with urllib.request.urlopen(f"{_OLLAMA_BASE}{path}", timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8"))
+    except Exception:
+        return None
+
 
 class VectorStore:
     """共享的 Chroma 向量库管理器。
 
     构造时一次性 assert：ollama 服务在跑 + embed model 已 pull。
-    失败抛 RuntimeError（i18n），让用户在首次搜索/seed 时看到清晰错误，
-    而不是埋一个静默 fallback。
+    失败抛 AssertionError（i18n），让用户在首次搜索/seed 时看到清晰错误。
     """
 
     def __init__(
@@ -39,7 +51,6 @@ class VectorStore:
         from langchain_ollama import OllamaEmbeddings
 
         from Memory.settings import get_config, get_paths
-        from utils import is_ollama_running
 
         self.persist_dir: Path = persist_dir or get_paths().lib_dir
         self.persist_dir.mkdir(parents=True, exist_ok=True)
@@ -47,30 +58,15 @@ class VectorStore:
         self.embed_model_name: str = model or get_config().embed_model
         self.embed_model = OllamaEmbeddings(model=self.embed_model_name)
 
-        # 一次性 assert：服务在 + model 也在。不可用就抛清晰错误。
-        # 用 import 内部的 i18n 避免循环（i18n 不 import Memory.*）。
         from i18n import t as _t
-        assert is_ollama_running(), _t(
+        assert _ollama_api("/api/version") is not None, _t(
             "vector.ollama.down", model=self.embed_model_name
         )
-        assert self._ollama_has_model(self.embed_model_name), _t(
+        tags = _ollama_api("/api/tags") or {}
+        names = {m.get("name", "").split(":")[0] for m in tags.get("models", [])}
+        assert self.embed_model_name.split(":")[0] in names, _t(
             "vector.ollama.model_missing", model=self.embed_model_name
         )
-
-    @staticmethod
-    def _ollama_has_model(name: str) -> bool:
-        """检查 ollama 本地是否有指定 model。不可用时返回 False（让上层抛错）。"""
-        import json
-        import urllib.request
-        try:
-            with urllib.request.urlopen(
-                "http://localhost:11434/api/tags", timeout=2
-            ) as r:
-                data = json.loads(r.read().decode("utf-8"))
-        except Exception:
-            return False
-        names = {m.get("name", "").split(":")[0] for m in data.get("models", [])}
-        return name.split(":")[0] in names
 
     def get_collection(self, name: str) -> Chroma:
         """获取（或创建）一个 collection。"""

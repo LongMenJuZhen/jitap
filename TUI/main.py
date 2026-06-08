@@ -16,6 +16,20 @@ jitap TUI — 用 Textual 构建的命令行交互界面。
     ├─────────────────────────┤
     │  状态条 + 操作按钮 + 提示  │  ← 底部
     └─────────────────────────┘
+
+本文件结构（功能分区）：
+
+    辅助函数        _summarize_output / _ask_chat / _ask_chat_stream
+    弹窗           HotkeyModal 流程
+    状态机         Phase 枚举 + PhaseSwitchMixin
+    生命周期        on_mount / _warmup_agent / _warmup_vector_store / _seed_scripts
+    状态变化        watch_query / watch_candidates / watch_phase
+    渲染           _render_code / 状态条刷新
+    事件处理        on_key / on_input_changed / _confirm_selection / 候选/确认
+    按钮事件        底部 btn.run/edit/save
+    阶段切换        _to_input / _to_review / _to_exec
+
+热键表：Ctrl+C 两次退出（EXEC 阶段是中断）| ↑↓ 选候选 | Enter 确认 | Y/E/S 在 REVIEW | ? 帮助
 """
 
 from __future__ import annotations
@@ -24,11 +38,10 @@ import asyncio
 import os
 import logging
 import time
-import subprocess
 import tempfile
 import threading
 from enum import Enum, auto
-from typing import Optional, cast
+from typing import cast
 
 from textual.app import App, ComposeResult
 from textual.containers import Horizontal, Vertical, VerticalScroll
@@ -476,7 +489,7 @@ class JitapApp(App):
         proposed = propose_hotkey(s.title)
         modal = HotkeyModal(s.title, s.use_count, proposed or s.title[:2])
 
-        def _on_result(result: Optional[str]) -> None:
+        def _on_result(result: str | None) -> None:
             if result is None:
                 # 用户中止本次会话
                 self._hotkey_ask_stopped = True

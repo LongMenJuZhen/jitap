@@ -9,27 +9,28 @@ jitap is a Python TUI application powered by local LLMs (Ollama, Anthropic). It 
 ```
 jitap/
 ├── main.py              # Application entry point — launches the TUI
-├── utils.py             # Shared utilities (e.g. Ollama health checks)
+├── jitap_version.py     # Reads version from pyproject.toml
+├── i18n.py              # Lightweight t(key) translation lookup
 ├── Agent/               # AI agent logic and prompt templates
 │   ├── main.py
 │   └── prompt/
 ├── ASR/                 # Speech recognition module
 ├── Memory/              # Configuration, vector store (ChromaDB), and script library
 │   ├── settings.py      # Dynaconf-based config and platformdirs paths
-│   ├── vector_store.py  # ChromaDB vector store singleton
-│   ├── lib.py           # Script library management
-│   ├── script.py        # Script data model
+│   ├── vector_store.py  # ChromaDB vector store singleton + Ollama assert
+│   ├── lib.py           # PyPI package README vector memory
+│   ├── script.py        # Script data model and CRUD
+│   ├── seed_scripts.py  # Pre-seeded scripts
 │   ├── Config/          # Default config.toml and user instructions
 │   ├── Cache/           # Local cache files
 │   └── data/            # Runtime data (ChromaDB, saved scripts)
 ├── TUI/                 # Textual UI screens and widgets
-│   └── main.py
-├── tests/               # Pytest test suite
-│   ├── conftest.py      # Shared fixtures (isolated tmp dirs, env vars)
-│   └── test_*.py        # Individual test modules
+│   ├── main.py          # JitapApp and slash command handlers
+│   └── screens.py       # Modal / browser / status bar
+├── locales/             # i18n message dicts (zh.py / en.py / ja.py)
+├── tests/               # Pytest test suite (default skips @pytest.mark.tui)
 ├── pyproject.toml       # Project metadata and dependencies
-├── uv.lock              # Locked dependency versions
-└── .python-version      # Pinned Python version (3.14)
+└── uv.lock              # Locked dependency versions
 ```
 
 ## Build, Test, and Development Commands
@@ -55,7 +56,7 @@ jitap/
 ## Testing Guidelines
 
 - **Framework:** pytest (dev dependency).
-- **Isolation:** Every test runs in a temporary directory via the autouse `_isolate_settings` fixture in `tests/conftest.py`. It monkeypatches `Memory.settings._data_dir` / `_config_dir` to point at `tmp_path`, sets `JITAP_EMBED_MODEL`, and resets singletons after each test.
+- **Isolation:** Every test runs in a temporary directory via the autouse `_isolate_settings` fixture in `tests/conftest.py`. It monkeypatches `Memory.settings.get_paths` to point at `tmp_path`, sets `JITAP_EMBED_MODEL`, and resets singletons after each test.
 - **Naming:** Test files are named `test_<module_or_feature>.py`. Test functions use `test_<behavior>` names.
 - **Running tests:** `uv run pytest` for the full suite; add `-k <pattern>` to filter, `-x` to stop on first failure.
 - **Embed model:** Tests default to the `nomic-embed-text` Ollama model. Override with the `JITAP_TEST_EMBED_MODEL` environment variable.
@@ -67,6 +68,6 @@ jitap/
 
 ## Configuration & Runtime
 
-- **Config files:** Dynaconf loads from `Memory/Config/config.toml` (bundled default) and a user-level copy created on first run in the platform config directory. Override any value with `JITAP_` prefixed environment variables.
-- **Ollama:** Required for local LLM inference and embeddings. The app checks for Ollama availability at startup. Start it with `ollama serve` before running jitap.
+- **Config files:** Dynaconf loads from `Memory/Config/config.toml` (bundled default) **and** a user-level file in the platform config directory. Both are passed in `settings_files`; the user's file wins when present, otherwise the bundled default is used (Dynaconf "first existing wins" pattern). Override any value with `JITAP_` prefixed environment variables.
+- **Ollama:** Required for local LLM inference and embeddings. `Memory.vector_store.VectorStore.__init__` asserts ollama is running and the embed model is pulled; on failure the user sees an `AssertionError` with a three-step fix (install / `ollama serve` / `ollama pull <model>`). Start it with `ollama serve` before running jitap.
 - **Data directory:** Scripts, vector store, and cache are stored under the platform data directory (managed by `platformdirs`; users can override via the standard `XDG_DATA_HOME` / `APPDATA` env vars, not a JITAP-specific one).
