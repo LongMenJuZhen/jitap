@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import pytest
 
+pytestmark = pytest.mark.tui  # 全是 _run_command 启动 TUI，6s/个
+
 
 async def _run_command(cmd: str):
     from TUI.main import JitapApp
@@ -511,14 +513,15 @@ def test_i18n_translate_basic():
 # ---------- i18n round 2: 验证新 key 都被翻译 ----------
 
 def test_i18n_keys_aligned():
-    """zh 和 en 的 key 集必须完全一致。"""
-    from locales import zh, en
+    """zh / en / ja 的 key 集必须完全一致。"""
+    from locales import zh, en, ja
     zh_keys = set(zh.MESSAGES.keys())
     en_keys = set(en.MESSAGES.keys())
-    missing_en = zh_keys - en_keys
-    missing_zh = en_keys - zh_keys
-    assert not missing_en, f"zh 有但 en 没有: {sorted(missing_en)}"
-    assert not missing_zh, f"en 有但 zh 没有: {sorted(missing_zh)}"
+    ja_keys = set(ja.MESSAGES.keys())
+    assert not (zh_keys - en_keys), f"zh 有但 en 没有: {sorted(zh_keys - en_keys)}"
+    assert not (en_keys - zh_keys), f"en 有但 zh 没有: {sorted(en_keys - zh_keys)}"
+    assert not (zh_keys - ja_keys), f"zh 有但 ja 没有: {sorted(zh_keys - ja_keys)}"
+    assert not (ja_keys - zh_keys), f"ja 有但 zh 没有: {sorted(ja_keys - zh_keys)}"
 
 
 def test_i18n_round2_keys_exist():
@@ -541,11 +544,6 @@ def test_i18n_round2_keys_exist():
         "exec.fail_marker",
         "exec.exception_marker",
         "exec.interrupted_marker",
-        "ollama.install.windows",
-        "ollama.install.macos",
-        "ollama.install.arch",
-        "ollama.install.linux_known",
-        "ollama.install.linux_unknown",
         "safety.findings.empty",
         "safety.findings.title",
         "safety.findings.line",
@@ -582,31 +580,6 @@ def test_i18n_exec_markers_translate():
     set_lang("en")
     assert "Success" in t("exec.success_marker")
     set_lang("zh")
-
-
-def test_i18n_ollama_install_hints(tmp_data_dir):
-    """_ollama_install_hint 跟当前语言走。"""
-    from i18n import set_lang
-    import utils
-    set_lang("en")
-    # 强制走到不同分支
-    import sys as _sys
-    orig = _sys.platform
-    try:
-        _sys.platform = "win32"
-        out = utils._ollama_install_hint()
-        assert "Windows" in out
-        assert "winget" in out
-        _sys.platform = "linux"
-        out = utils._ollama_install_hint()
-        # Linux 分支会查包管理器，可能返回 linux_known 或 linux_unknown
-        assert "Linux" in out
-    finally:
-        _sys.platform = orig
-    set_lang("zh")
-    _sys.platform = "win32"
-    out = utils._ollama_install_hint()
-    assert "Windows" in out or "winget" in out
 
 
 def test_i18n_safety_findings_translate():

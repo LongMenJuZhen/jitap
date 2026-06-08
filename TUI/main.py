@@ -4,7 +4,7 @@ jitap TUI — 用 Textual 构建的命令行交互界面。
 状态机：
     INPUT  →(选脚本/生成)→  REVIEW  →(执行)→  EXEC
      ↑                    ↑(ESC)           ↑(ESC)
-     └────(ESC/Ctrl+Q)────┘                └(O键展开代码)
+     └────(ESC/Ctrl+C)────┘                └(O键展开代码)
 
 布局（从上到下）：
     ┌─────────────────────────┐
@@ -209,7 +209,7 @@ class JitapApp(App):
 
     selected_script: ScriptResult | None = None
     _last_query: str = ""
-    _exit_confirm: bool = False      # Ctrl+Q 第一次按下标记
+    _exit_confirm: bool = False      # Ctrl+C 第一次按下标记
     _exec_buffer: str = ""           # 执行日志缓存
     _agent_ready: bool = False
     _agent_error: str = ""
@@ -316,9 +316,7 @@ class JitapApp(App):
         # 左右的 langchain_chroma + OllamaEmbeddings import / chroma 连接。
         # 现在起后台跑，用户首次输入时就不会卡。
         threading.Thread(target=self._warmup_vector_store, daemon=True).start()
-        # 2) 后台检查 ollama
-        threading.Thread(target=self._check_ollama_bg, daemon=True).start()
-        # 3) seed 预制脚本（仅首次）
+        # 2) seed 预制脚本（仅首次）
         self._seed_scripts()
         # 3.5) 同步脚本数到状态条
         self.set_timer(0.1, self._refresh_status_scripts_count)
@@ -343,26 +341,18 @@ class JitapApp(App):
     def _warmup_vector_store(self) -> None:
         """后台预热 VectorStore：首次 get_vector_store 会走 4s
         左右的重快包 import / OllamaEmbeddings 创建，走在后台线程
-        上让首帧立即出现。出错时静默丢，seed / 搜索 会重试。
+        上让首帧立即出现。出错时把消息推给用户 + 状态条立刻显示 ✗，
+        避免默默吞掉（用户得等搜索时才发现）。
         """
         try:
             from Memory.vector_store import get_vector_store
             vs = get_vector_store()
             logger.info("VectorStore warmed: %s", vs.embed_model_name)
         except Exception as e:
-            logger.debug("VectorStore warmup failed (will retry on first use): %s", e)
-
-    def _check_ollama_bg(self) -> None:
-        try:
-            from utils import check_ollama
-            ok, msg = check_ollama()
-            prefix = _t("status.ollama.ok") if ok else _t("status.ollama.bad")
-            text = f"{prefix} {msg}"
-            self._safe_update_status(ollama=text[:60])
-            if not ok:
-                self._safe_notify(_t("ollama.not_ready", msg=msg), severity="warning", timeout=5)
-        except Exception as e:
-            self._safe_update_status(ollama=f"? {e}"[:60])
+            err_brief = type(e).__name__
+            self._safe_update_status(agent=f"✗ {err_brief}")
+            self._safe_notify(f"[VectorStore] {e}", severity="error", timeout=10)
+            logger.warning("VectorStore warmup failed: %s", e)
 
     def _seed_scripts(self) -> None:
         """延迟后台执行 seed：0.1s 后启动线程，不卡首帧。
@@ -565,6 +555,9 @@ class JitapApp(App):
     def watch_candidates(self, candidates: list[ScriptResult]) -> None:
         list_view = self.query_one("#candidate-list", ListView)
         list_view.clear()
+        # 顺序：顶部 AI 写新 (index=0)，下面按相关度从高到低排候选。
+        # 默认光标停在 AI 写新 — 用户按 ↓ 一次选最相关。
+        list_view.append(ListItem(Label(_t("candidate.ai_new"))))
         for script in candidates[:5]:
             hotkey_badge = f" 🔖[b]{script.hotkey}[/b]" if script.hotkey else ""
             # 标签优先级：收藏 > 热门 (use_count>=3) > 普通
@@ -576,7 +569,6 @@ class JitapApp(App):
                 tag = "📜"
             label = f"{tag} {script.title}{hotkey_badge}  │  {script.description[:35]}"
             list_view.append(ListItem(Label(label)))
-        list_view.append(ListItem(Label(_t("candidate.ai_new"))))
         if list_view.children:
             list_view.index = 0
 
@@ -634,14 +626,13 @@ class JitapApp(App):
             event.stop()
             return
 
-        # Ctrl+C：EXEC 阶段中断脚本，否则按 Textual 默认
-        if event.key == "ctrl+c" and self.phase is Phase.EXEC:
-            asyncio.create_task(self._abort_running())
-            event.stop()
-            return
-
-        # Ctrl+Q：两次退出
-        if event.key == "ctrl+q":
+        # Ctrl+C：EXEC 阶段中断脚本；INPUT/REVIEW 阶段两次确认退出。
+        if event.key == "ctrl+c":
+            if self.phase is Phase.EXEC:
+                asyncio.create_task(self._abort_running())
+                event.stop()
+                return
+            # 非 EXEC：两次确认退出（与原 Ctrl+Q 行为一致）
             if self.phase is not Phase.INPUT:
                 self._to_input()
                 event.stop()
@@ -659,10 +650,10 @@ class JitapApp(App):
                 return
             list_view = self.query_one("#candidate-list", ListView)
             if event.key == "up":
-                list_view.action_cursor_down()
+                list_view.action_cursor_up()
                 event.stop()
             elif event.key == "down":
-                list_view.action_cursor_up()
+                list_view.action_cursor_down()
                 event.stop()
             elif event.key == "enter":
                 self._confirm_selection()
@@ -816,10 +807,6 @@ class JitapApp(App):
                 paths = get_paths()
                 lines = []
                 lines.append(f_t("diag.title"))
-                # ollama
-                from utils import is_ollama_running, is_ollama_installed
-                ok = is_ollama_running()
-                lines.append("  ollama:    " + (_t("diag.ollama_ok") if ok else _t("diag.ollama_bad") + (_t("diag.ollama_not_installed") if not is_ollama_installed() else "")))
                 # 数据目录
                 lines.append(_t("diag.data_dir", path=paths.data_dir, mark=_t("diag.mark_ok") if paths.data_dir.exists() else _t("diag.mark_bad")))
                 lines.append(_t("diag.config_dir", path=paths.config_dir, mark=_t("diag.mark_ok") if paths.config_dir.exists() else _t("diag.mark_bad")))
@@ -1207,25 +1194,27 @@ class JitapApp(App):
         if idx is None or idx < 0:
             return
 
-        # Hotkey 一步到位：顶选是 hotkey 完全匹配且用户没动方向键时，
-        # 直接跳过 REVIEW 跑。例如输入“列当” + Enter → 直接跑“列出当前目录”。
+        # 列表顺序：index=0 = AI 写新，index=1..N = candidates（最相关在前）。
+        # Hotkey 一步到位：找到 hotkey 完全匹配的那条候选的 ListView 索引。
         q = (self._last_query or "").strip()
-        if idx == 0 and q and not q.startswith("/") and self.candidates:
-            c0 = self.candidates[0]
-            if c0.hotkey and c0.hotkey.lower() == q.lower() and c0.script_id:
-                self.selected_script = c0
-                self._render_code(self.selected_script)
-                self.phase = Phase.REVIEW
-                self.show_candidates = False
-                self.query = ""
-                self.notify(_t("run.autorun", hk=q, title=c0.title), timeout=2)
-                asyncio.create_task(self._action_run())
-                return
+        if q and not q.startswith("/") and self.candidates:
+            for i, c in enumerate(self.candidates):
+                if c.hotkey and c.hotkey.lower() == q.lower() and c.script_id:
+                    if idx == i + 1:  # +1 因为 index 0 被 AI 写新占了
+                        self.selected_script = c
+                        self._render_code(self.selected_script)
+                        self.phase = Phase.REVIEW
+                        self.show_candidates = False
+                        self.query = ""
+                        self.notify(_t("run.autorun", hk=q, title=c.title), timeout=2)
+                        asyncio.create_task(self._action_run())
+                        return
+                    break
 
-        if idx == len(self.candidates):
+        if idx == 0:
             asyncio.create_task(self._generate_new_script(self._last_query))
         else:
-            self.selected_script = self.candidates[idx]
+            self.selected_script = self.candidates[idx - 1]
             self._render_code(self.selected_script)
             self.phase = Phase.REVIEW
 

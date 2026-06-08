@@ -28,7 +28,8 @@ def test_summarize_detects_traceback():
     assert "traceback" in summary.lower() or "🐛" in summary
 
 
-def test_hotkey_top9(tmp_data_dir):
+def test_hotkey_top9(tmp_data_dir, fake_chroma):
+    """验证 get_all 排序。fake_chroma fixture 短路 ollama embed。"""
     from Memory.script import save, get_all, increment_use, clear
     clear()
     for i in range(12):

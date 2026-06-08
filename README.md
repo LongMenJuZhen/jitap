@@ -91,7 +91,7 @@ uv run textual run --dev TUI/main.py:JitapApp
 | `Ctrl+C` | EXEC | 中断正在执行的脚本 |
 | `Esc` | REVIEW / EXEC | 返回输入（AI 生成时会取消） |
 | `Ctrl+B` | 任何 | 打开脚本浏览器 |
-| `Ctrl+Q` | 任何 | 退出（按两次） |
+| `Ctrl+C` | 任何 | 退出（按两次，EXEC 阶段是中断） |
 | `Ctrl+L` | 任何 | 清空执行日志视图 |
 | `?` | INPUT | 帮助（含已设快捷键的脚本） |
 
@@ -141,6 +141,15 @@ uv run textual run --dev TUI/main.py:JitapApp
 #### 还有哪些功能也暂时被搁置？
 安全，我们真的没有时间去搞这个沙箱了，说到底，整个开源社区所有Agent的就没几个有沙箱的。
 
+#### 关于依赖管理
+
+保证ollama可用是包管理器的工作，程序不应该内置太多的逻辑去处理这件事。
+现在在嵌入时使用的是ollma,为了保证ollama可用带来了许多复杂度（回滚，通过各种包管理器安装。。。。。。）。
+作为一个早期产品，为了保持这个程序的简洁，程序只会用前用断言确认一下ollama可用（不可用就报错自行安装，启动，pull 模型）
+
+#### 配置文件的生命周期
+默认配置放包里
+安装后检测到配置路径没有就生成一个新的配置文件，如果缺少某个设置就
 ### 数据存储
 
 | 内容 | 位置 |
@@ -150,7 +159,7 @@ uv run textual run --dev TUI/main.py:JitapApp
 | 配置 | `~/.config/jitap/config.toml` |
 | 执行日志 | `<data_dir>/exec.log` |
 
-数据目录可用 `JITAP_DATA_DIR` 覆盖。
+数据目录由 `platformdirs` 决定（Linux `XDG_DATA_HOME`、macOS `~/Library/Application Support/`、Windows `%LOCALAPPDATA%`）。想换路径请用 platformdirs 的标准环境变量（`XDG_DATA_HOME` / `APPDATA`），jitap 不发明自己的覆盖。
 
 ### 测试
 

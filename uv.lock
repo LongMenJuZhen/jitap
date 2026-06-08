@@ -393,6 +393,12 @@ wheels = [
 ]
 
 [[package]]
+name = "chroma"
+version = "0.2.0"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/9f/f0/e747fa78cd8ff7d23a598ab21b79988b759c2248500e0d31f21620cb75f3/Chroma-0.2.0.tar.gz", hash = "sha256:e265bcd503e2b35c4448b83257467166c252ecf3ab610492432780691cdfb286", size = 5790, upload-time = "2013-02-01T20:43:22.781Z" }
+
+[[package]]
 name = "chromadb"
 version = "1.5.9"
 source = { registry = "https://pypi.org/simple" }
@@ -1210,10 +1216,11 @@ wheels = [
 
 [[package]]
 name = "jitap"
-version = "0.4.1"
+version = "0.5.1"
 source = { virtual = "." }
 dependencies = [
     { name = "anthropic" },
+    { name = "chroma" },
     { name = "docling" },
     { name = "dynaconf" },
     { name = "feedparser" },
@@ -1222,6 +1229,7 @@ dependencies = [
     { name = "langchain-chroma" },
     { name = "langchain-docling" },
     { name = "langchain-ollama" },
+    { name = "platformdirs" },
     { name = "playwright" },
     { name = "rich" },
     { name = "textual" },
@@ -1238,6 +1246,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "anthropic", specifier = ">=0.105.2" },
+    { name = "chroma", specifier = ">=0.2.0" },
     { name = "docling", specifier = ">=2.96.1" },
     { name = "dynaconf", specifier = ">=3.2.13" },
     { name = "feedparser", specifier = ">=6.0.12" },
@@ -1246,6 +1255,7 @@ requires-dist = [
     { name = "langchain-chroma", specifier = ">=1.1.0" },
     { name = "langchain-docling", specifier = ">=2.0.0" },
     { name = "langchain-ollama", specifier = ">=1.1.0" },
+    { name = "platformdirs", specifier = ">=4.10.0" },
     { name = "playwright", specifier = ">=1.60.0" },
     { name = "rich", specifier = ">=15.0.0" },
     { name = "textual", specifier = ">=8.2.7" },

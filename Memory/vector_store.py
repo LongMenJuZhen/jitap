@@ -9,69 +9,27 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 # langchain_chroma / langchain_ollama 首次 import 约 3.6s — 挪到
 # __init__ / get_collection 里 lazy import，让 import Memory.vector_store
 # 几乎瞬时。VectorStore 实例化时再付 import 成本（一般发生在 on_mount
 # 预热线程 / 首次搜索 / seed）。
 
+if TYPE_CHECKING:
+    # 仅给静态分析器/IDE 看的类型，运行时仍走 get_collection 内的 lazy import。
+    from langchain_chroma import Chroma
+
 logger = logging.getLogger(__name__)
-
-# Ollama 不可用 / 想要的 model 没 pull 时自动 fallback 的清单（按顺序）
-_EMBED_FALLBACKS = ("nomic-embed-text", "all-minilm", "mxbai-embed-large")
-
-# 模块级缓存：避免每次启动都打 4 次 ollama API（~1-2s）
-_OLLAMA_MODELS_CACHE: list[str] | None = None
-_OLLAMA_MODELS_TS: float = 0.0
-_OLLAMA_TTL = 30.0  # 秒
-
-
-def _ollama_list_models() -> list[str] | None:
-    """返回 ollama 已安装的 model 名（去 tag），失败返回 None。30s TTL 缓存。"""
-    global _OLLAMA_MODELS_CACHE, _OLLAMA_MODELS_TS
-    import time as _t
-    now = _t.monotonic()
-    if _OLLAMA_MODELS_CACHE is not None and now - _OLLAMA_MODELS_TS < _OLLAMA_TTL:
-        return _OLLAMA_MODELS_CACHE
-    try:
-        import urllib.request
-        import json
-        with urllib.request.urlopen("http://localhost:11434/api/tags", timeout=2) as r:
-            data = json.loads(r.read().decode("utf-8"))
-        names = [m.get("name", "").split(":")[0] for m in data.get("models", [])]
-        _OLLAMA_MODELS_CACHE = names
-        _OLLAMA_MODELS_TS = now
-        return names
-    except Exception:
-        return None  # ollama 没起 / 网络断
-
-
-def _ollama_has_model(name: str) -> bool:
-    """检查 ollama 本地是否有指定 model。ollama 不可用时返回 True（让 OllamaEmbeddings 自己抛）。"""
-    models = _ollama_list_models()
-    if models is None:
-        return True
-    return name.split(":")[0] in models
-
-
-def _resolve_embed_model(requested: str) -> str:
-    """如果 requested 模型在 ollama 找不到，按 _EMBED_FALLBACKS 顺序找一个能用的。
-
-    只调一次 ollama /api/tags，循环里复用结果。
-    """
-    if _ollama_has_model(requested):
-        return requested
-    logger.warning("配置的 embed model %r 在 ollama 找不到，尝试 fallback", requested)
-    models = _ollama_list_models() or []
-    for fb in _EMBED_FALLBACKS:
-        if fb.split(":")[0] in models:
-            logger.warning("  → 自动改用 %r（如要真正用 %r 请 ollama pull %s）", fb, requested, requested)
-            return fb
-    return requested
 
 
 class VectorStore:
-    """共享的 Chroma 向量库管理器。"""
+    """共享的 Chroma 向量库管理器。
+
+    构造时一次性 assert：ollama 服务在跑 + embed model 已 pull。
+    失败抛 RuntimeError（i18n），让用户在首次搜索/seed 时看到清晰错误，
+    而不是埋一个静默 fallback。
+    """
 
     def __init__(
         self,
@@ -81,14 +39,38 @@ class VectorStore:
         from langchain_ollama import OllamaEmbeddings
 
         from Memory.settings import get_config, get_paths
+        from utils import is_ollama_running
 
         self.persist_dir: Path = persist_dir or get_paths().lib_dir
         self.persist_dir.mkdir(parents=True, exist_ok=True)
 
-        requested = model or get_config().embed_model
-        resolved = _resolve_embed_model(requested)
-        self.embed_model_name = resolved
-        self.embed_model = OllamaEmbeddings(model=resolved)
+        self.embed_model_name: str = model or get_config().embed_model
+        self.embed_model = OllamaEmbeddings(model=self.embed_model_name)
+
+        # 一次性 assert：服务在 + model 也在。不可用就抛清晰错误。
+        # 用 import 内部的 i18n 避免循环（i18n 不 import Memory.*）。
+        from i18n import t as _t
+        assert is_ollama_running(), _t(
+            "vector.ollama.down", model=self.embed_model_name
+        )
+        assert self._ollama_has_model(self.embed_model_name), _t(
+            "vector.ollama.model_missing", model=self.embed_model_name
+        )
+
+    @staticmethod
+    def _ollama_has_model(name: str) -> bool:
+        """检查 ollama 本地是否有指定 model。不可用时返回 False（让上层抛错）。"""
+        import json
+        import urllib.request
+        try:
+            with urllib.request.urlopen(
+                "http://localhost:11434/api/tags", timeout=2
+            ) as r:
+                data = json.loads(r.read().decode("utf-8"))
+        except Exception:
+            return False
+        names = {m.get("name", "").split(":")[0] for m in data.get("models", [])}
+        return name.split(":")[0] in names
 
     def get_collection(self, name: str) -> Chroma:
         """获取（或创建）一个 collection。"""

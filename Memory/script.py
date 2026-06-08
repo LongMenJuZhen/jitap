@@ -3,7 +3,8 @@
 
 设计：Chroma 向量库是**唯一真相**。所有脚本数据
 （title / code / prompt / use_count / created_at / hotkey /
-favorited / last_used_at）都存在 Chroma 的 metadata + page_content 里，
+favorited / last_used_at）都存在 Chroma 的 metadata 里，
+外加一份"相似度检索用的描述文本"（由 _script_describe 拼接）。
 Chroma 自己管持久化（lib_dir）。
 
 API 是纯函数式：每个函数内部自己拿 collection，不用类。
@@ -15,7 +16,7 @@ import logging
 import math
 import re
 import uuid
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass
 from datetime import datetime
 
 from langchain_core.documents import Document
@@ -43,6 +44,14 @@ class Script:
     last_used_at: str = ""
 
 
+def _script_doc(script: Script) -> Document:
+    """包一层：调用方只关心"业务对象 + 描述文本"，不必接触 langchain 字段名。"""
+    return Document(
+        page_content=f"{script.title}\n{script.prompt}",
+        metadata=_meta_from_script(script),
+    )
+
+
 def _collection():
     """获取脚本 collection。"""
     return get_vector_store().get_collection(_SCRIPT_INDEX)
@@ -62,11 +71,6 @@ def _record_to_script(record: dict) -> Script:
         favorited=bool(meta.get("favorited", False)),
         last_used_at=meta.get("last_used_at", "") or "",
     )
-
-
-def _index_text(script: Script) -> str:
-    """检索用的拼接文本（不含 code，避免重复 + 节约 token）。"""
-    return f"{script.title}\n{script.prompt}"
 
 
 # ======================== 读 ========================
@@ -155,23 +159,24 @@ def get_top(limit: int = 10) -> list[Script]:
     return (used + unused)[:limit]
 
 
-def find_by_title(prefix: str, limit: int = 5) -> list[Script]:
-    """按标题前缀模糊匹配（大小写不敏感），返回前 N 个。"""
+def _match_by_title(prefix: str) -> list[Script]:
+    """按 title 前缀（大小写不敏感）匹配脚本。空 prefix 返回 []。"""
     p = (prefix or "").strip().lower()
     if not p:
         return []
-    matches = [s for s in get_all() if s.title.lower().startswith(p)]
-    # 收藏 + use_count 高的排前
+    return [s for s in get_all() if s.title.lower().startswith(p)]
+
+
+def find_by_title(prefix: str, limit: int = 5) -> list[Script]:
+    """按标题前缀模糊匹配（大小写不敏感），返回前 N 个；收藏 + use_count 高的排前。"""
+    matches = _match_by_title(prefix)
     matches.sort(key=lambda s: (s.favorited, s.use_count), reverse=True)
     return matches[:limit]
 
 
 def delete_by_title(prefix: str) -> list[Script]:
-    """按标题前缀删除（大小写不敏感，匹配多个就全删）。返回被删的脚本列表。"""
-    p = (prefix or "").strip().lower()
-    if not p:
-        return []
-    targets = [s for s in get_all() if s.title.lower().startswith(p)]
+    """按标题前缀删除（匹配多个就全删）。返回被删的脚本列表。"""
+    targets = _match_by_title(prefix)
     for s in targets:
         remove(s.script_id)
     return targets
@@ -193,7 +198,8 @@ def get_related(query: str) -> list[Script]:
     q = query.strip()
 
     # 1) 精确 hotkey 命中：直接放在最前
-    exact = get_by_hotkey(q)
+    all_scripts = get_all()
+    exact = next((s for s in all_scripts if s.hotkey and s.hotkey.lower() == q.lower()), None)
 
     vdb = _collection()
     try:
@@ -203,7 +209,7 @@ def get_related(query: str) -> list[Script]:
         results = []
 
     if not results:
-        return ([exact] if exact else []) + get_all()
+        return ([exact] if exact else []) + all_scripts
 
     sims = {
         doc.metadata.get("script_id", ""): 1.0 / (1.0 + float(score))
@@ -211,7 +217,7 @@ def get_related(query: str) -> list[Script]:
     }
 
     scored: list[tuple[float, Script]] = []
-    for script in get_all():
+    for script in all_scripts:
         sim = sims.get(script.script_id, 0.0)
         final = sim * SIMILARITY_WEIGHT + math.log(script.use_count + 1) * USE_COUNT_WEIGHT
         if exact and script.script_id == exact.script_id:
@@ -243,14 +249,11 @@ def save(title: str, code: str, prompt: str = "") -> Script:
     )
     vdb = _collection()
     try:
-        vdb.delete(ids=[script.script_id])
+        vdb.delete(ids=[script.script_id])  # 防重：清掉同 id 的旧记录
     except Exception:
         pass
     try:
-        vdb.add_documents(
-            [Document(page_content=_index_text(script), metadata=_meta_from_script(script))],
-            ids=[script.script_id],
-        )
+        vdb.add_documents([_script_doc(script)], ids=[script.script_id])
     except Exception as e:
         # 常见原因：ollama 没拉 embed model / 404 / 网络断。
         # metadata 已生成但没嵌入向量，列表/读 metadata 仍可用。
@@ -303,10 +306,7 @@ def _patch_metadata(script_id: str, patch: dict) -> bool:
     meta = existing["metadatas"][0] or {}
     meta.update(patch)
     vdb.delete(ids=[script_id])
-    vdb.add_documents(
-        [Document(page_content=doc, metadata=meta)],
-        ids=[script_id],
-    )
+    vdb.add_documents([Document(page_content=doc, metadata=meta)], ids=[script_id])
     return True
 
 
@@ -403,15 +403,10 @@ def last_seed_error() -> str:
 
 
 def seed_if_empty(seed_scripts: list[dict]) -> int:
-    """脚本库为空时，注入预制脚本。
-
-    批量 add_documents 一次嵌入 10 个，节省 9 次 HTTP 调用。
-    单次失败时逐个 fallback，保证尽量多的脚本能进去。
-    """
+    """脚本库为空时，注入预制脚本。批量嵌入省 9 次 HTTP；失败时逐个 fallback。"""
     global _last_seed_error
     vdb = _collection()
-    existing_ids = vdb.get()["ids"]
-    if existing_ids:
+    if vdb.get()["ids"]:
         _last_seed_error = ""
         return 0
     _last_seed_error = ""
@@ -420,63 +415,52 @@ def seed_if_empty(seed_scripts: list[dict]) -> int:
     if not valid:
         return 0
     now = datetime.now().isoformat()
-    scripts = []
-    docs = []
-    for spec in valid:
-        s = Script(
+    scripts = [
+        Script(
             script_id=uuid.uuid4().hex,
             title=spec["title"],
             code=spec["code"],
             prompt=spec.get("prompt", ""),
             created_at=now,
         )
-        scripts.append((s, spec))
-        docs.append(Document(page_content=_index_text(s), metadata=_meta_from_script(s)))
+        for spec in valid
+    ]
 
-    # 一次性 add_documents
+    def _set_hk(s, spec):
+        hk = spec.get("hotkey")
+        if not hk:
+            return
+        try:
+            set_hotkey(s.script_id, hk)
+        except Exception as e:
+            logger.warning("set_hotkey(%s) 失败: %s", s.script_id, e)
+
+    # 批量 add_documents（happy path）
     try:
-        vdb.add_documents(docs, ids=[s.script_id for s, _ in scripts])
+        vdb.add_documents(
+            [_script_doc(s) for s in scripts],
+            ids=[s.script_id for s in scripts],
+        )
+        for s, spec in zip(scripts, valid):
+            _set_hk(s, spec)
         inserted = len(scripts)
     except Exception as e:
-        # 批量失败时逐个 save（save 内部 catch）
+        # 失败时逐个 save（save 内部 catch embed 错，仍落 metadata）
         logger.warning("批量 seed 嵌入失败，逐个回退: %s", e)
         _last_seed_error = str(e)
         inserted = 0
         for spec in valid:
             try:
-                saved = save(
-                    title=spec["title"],
-                    code=spec["code"],
-                    prompt=spec.get("prompt", ""),
-                )
-                if spec.get("hotkey"):
-                    try:
-                        set_hotkey(saved.script_id, spec["hotkey"])
-                    except Exception as e2:
-                        logger.warning("set_hotkey 失败: %s", e2)
+                _set_hk(save(title=spec["title"], code=spec["code"], prompt=spec.get("prompt", "")), spec)
                 inserted += 1
             except Exception as e2:
                 logger.warning("save 失败: %s", e2)
         return inserted
 
-    # 批量成功后逐个 set_hotkey
-    for s, spec in scripts:
-        if spec.get("hotkey"):
-            try:
-                set_hotkey(s.script_id, spec["hotkey"])
-            except Exception as e:
-                logger.warning("set_hotkey(%s) 失败: %s", s.script_id, e)
-
-    # 标记位
+    # 写标记位（happy path 末尾）
     try:
-        flag = Script(
-            script_id=_SEEDED_FLAG,
-            title="(seed-marker)",
-            code="",
-            created_at=now,
-        )
         vdb.add_documents(
-            [Document(page_content="seeded", metadata=_meta_from_script(flag))],
+            [_script_doc(Script(script_id=_SEEDED_FLAG, title="(seed-marker)", code="", created_at=now))],
             ids=[_SEEDED_FLAG],
         )
     except Exception as e:
@@ -486,7 +470,7 @@ def seed_if_empty(seed_scripts: list[dict]) -> int:
 
 
 def is_seeded() -> bool:
-    """是否已经 seed 过。"""
+    """是否已经 seed 过。chroma 不可用时返回 False 让上层优雅降级。"""
     try:
         return _SEEDED_FLAG in _collection().get()["ids"]
     except Exception:

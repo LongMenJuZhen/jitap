@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import pytest
+
+pytestmark = pytest.mark.tui
 
 
 def test_browser_compose_empty(tmp_data_dir):
@@ -14,7 +17,7 @@ def test_browser_compose_empty(tmp_data_dir):
     assert s.selected_idx == 0
 
 
-def test_browser_compose_with_scripts(tmp_data_dir):
+def test_browser_compose_with_scripts(tmp_data_dir, fake_chroma):
     from Memory.script import clear, save
     from TUI.main import ScriptsBrowserScreen
     clear()

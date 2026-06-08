@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import pytest
+
+pytestmark = pytest.mark.tui
 
 
 def test_tab_complete_by_hotkey(tmp_data_dir):

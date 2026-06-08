@@ -20,6 +20,16 @@ from Memory.vector_store import VectorStore, get_vector_store
 logger = logging.getLogger(__name__)
 
 
+def _lib_describe(readme: str) -> str:
+    """lib 的"相似度检索描述"：原样存整份 README（用于 RAG 上下文）。"""
+    return readme
+
+
+def _lib_doc(readme: str, meta: dict) -> Document:
+    """包一层：调用方只关心"业务对象 + 描述文本"，不必接触 langchain 字段名。"""
+    return Document(page_content=_lib_describe(readme), metadata=meta)
+
+
 # ======================== PyPI 工具函数 ========================
 
 def _fetch_pypi_json(package_name: str) -> dict | None:
@@ -141,19 +151,16 @@ class LibMemory:
                 self.vdb.delete(ids=[pkg])
 
             # 构建 Document 并写入
-            doc = Document(
-                page_content=readme,
-                metadata={
-                    "name": pkg,
-                    "version": version,
-                    "home_page": info.get("home_page", ""),
-                    "project_urls": json.dumps(info.get("project_urls") or {}),
-                    "author": info.get("author", ""),
-                    "license": info.get("license", ""),
-                    "summary": info.get("summary", ""),
-                    "readme_hash": current_hash,
-                },
-            )
+            doc = _lib_doc(readme, {
+                "name": pkg,
+                "version": version,
+                "home_page": info.get("home_page", ""),
+                "project_urls": json.dumps(info.get("project_urls") or {}),
+                "author": info.get("author", ""),
+                "license": info.get("license", ""),
+                "summary": info.get("summary", ""),
+                "readme_hash": current_hash,
+            })
             self.vdb.add_documents([doc], ids=[pkg])
             action = "更新" if existing["ids"] else "新增"
             logger.info("%s: %s完成 (v%s)", pkg, action, version)

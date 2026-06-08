@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import pytest
+
+pytestmark = pytest.mark.tui
 
 
 def _make_app_with_data():
@@ -30,36 +33,36 @@ async def _run_command(cmd: str):
     return app
 
 
-def test_command_help(tmp_data_dir):
+def test_command_help(tmp_data_dir, fake_chroma):
     app = asyncio.run(_run_command("/help"))
     assert app is not None
 
 
-def test_command_stats(tmp_data_dir):
+def test_command_stats(tmp_data_dir, fake_chroma):
     _make_app_with_data()
     app = asyncio.run(_run_command("/stats"))
     assert app is not None
 
 
-def test_command_recent(tmp_data_dir):
+def test_command_recent(tmp_data_dir, fake_chroma):
     _make_app_with_data()
     app = asyncio.run(_run_command("/recent"))
     assert app is not None
 
 
-def test_command_favorites(tmp_data_dir):
+def test_command_favorites(tmp_data_dir, fake_chroma):
     _make_app_with_data()
     app = asyncio.run(_run_command("/favorites"))
     assert app is not None
 
 
-def test_command_find(tmp_data_dir):
+def test_command_find(tmp_data_dir, fake_chroma):
     _make_app_with_data()
     app = asyncio.run(_run_command("/find foo"))
     assert app is not None
 
 
-def test_command_clear(tmp_data_dir):
+def test_command_clear(tmp_data_dir, fake_chroma):
     _make_app_with_data()
     app = asyncio.run(_run_command("/clear"))
     # query should be cleared (in slash command we set self.query = "")
@@ -67,19 +70,19 @@ def test_command_clear(tmp_data_dir):
     assert app is not None
 
 
-def test_command_run_no_arg(tmp_data_dir):
+def test_command_run_no_arg(tmp_data_dir, fake_chroma):
     _make_app_with_data()
     app = asyncio.run(_run_command("/run"))
     assert app is not None
 
 
-def test_command_run_unknown(tmp_data_dir):
+def test_command_run_unknown(tmp_data_dir, fake_chroma):
     _make_app_with_data()
     app = asyncio.run(_run_command("/run xx"))
     assert app is not None
 
 
-def test_command_run_by_hotkey(tmp_data_dir):
+def test_command_run_by_hotkey(tmp_data_dir, fake_chroma):
     s_list = _make_app_with_data()
     s1 = s_list[0]  # has hotkey "fk"
     app = asyncio.run(_run_command("/run fk"))
@@ -87,7 +90,7 @@ def test_command_run_by_hotkey(tmp_data_dir):
     assert app is not None
 
 
-def test_command_unknown(tmp_data_dir):
+def test_command_unknown(tmp_data_dir, fake_chroma):
     _make_app_with_data()
     app = asyncio.run(_run_command("/nonexistent"))
     assert app is not None

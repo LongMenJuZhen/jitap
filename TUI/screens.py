@@ -409,13 +409,12 @@ class ConfirmScreen(ModalScreen[bool]):
 
 
 class StatusBar(Static):
-    """底部状态条：阶段 / agent / ollama。"""
+    """底部状态条：阶段 / agent / 脚本数。"""
 
     def __init__(self) -> None:
         super().__init__("", id="status-bar")
         self.phase_text = "INPUT"
         self.agent_text = "⏳ agent"
-        self.ollama_text = "… ollama"
         self.scripts_text = "0 📚"
 
     def update_scripts_count(self, n: int) -> None:
@@ -427,18 +426,15 @@ class StatusBar(Static):
         self,
         phase: str | None = None,
         agent: str | None = None,
-        ollama: str | None = None,
     ) -> None:
         if phase is not None:
             self.phase_text = phase
         if agent is not None:
             self.agent_text = agent
-        if ollama is not None:
-            self.ollama_text = ollama
         self.refresh_text()
 
     def refresh_text(self) -> None:
-        text = f"[{self.phase_text:>7}] │ {self.agent_text:<14} │ {self.ollama_text:<22} │ {self.scripts_text}"
+        text = f"[{self.phase_text:>7}] │ {self.agent_text:<14} │ {self.scripts_text}"
         self.update(text)
 
 

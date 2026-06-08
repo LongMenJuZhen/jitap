@@ -128,7 +128,7 @@ SEED_SCRIPTS: list[dict] = [
             "from pathlib import Path\n"
             "\n"
             "print(\"\U0001f30d \u5e38\u89c1\u73af\u5883\u53d8\u91cf\")\n"
-            "for k in [\"PATH\", \"HOME\", \"USER\", \"USERNAME\", \"SHELL\", \"LANG\", \"PWD\", \"VIRTUAL_ENV\", \"JITAP_DATA_DIR\", \"JITAP_CONFIG_DIR\"]:\n"
+            "for k in [\"PATH\", \"HOME\", \"USER\", \"USERNAME\", \"SHELL\", \"LANG\", \"PWD\", \"VIRTUAL_ENV\"]:\n"
             "    v = os.environ.get(k)\n"
             "    if v is None:\n"
             "        continue\n"

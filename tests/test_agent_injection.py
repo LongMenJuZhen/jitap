@@ -42,7 +42,11 @@ def test_generate_full_injects_docs(tmp_data_dir):
     assert "Pillow" in system
 
 
-def test_search_history(tmp_data_dir):
+def test_search_history(tmp_data_dir, fake_chroma):
+    """端到端：save → agent.search_history → ScriptResult 包装。fake_chroma 短路 embed。
+    similarity 永远空 → get_related 走 fallback (exact + get_all) 分支，
+    仍能验证 ScriptResult 字段装配正确。
+    """
     agent, _ = _make_agent()
     from Memory.script import save, clear
     clear()

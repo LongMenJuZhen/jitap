@@ -131,7 +131,8 @@ def test_get_hotkey_candidates_excludes_with_hotkey(tmp_data_dir):
     assert all(c.script_id != s.script_id for c in cands)
 
 
-def test_get_hotkey_candidates_respects_limit(tmp_data_dir):
+def test_get_hotkey_candidates_respects_limit(tmp_data_dir, fake_chroma):
+    """验证 limit 截断。不需要真 ollama embed — fake_chroma fixture 短路。"""
     clear()
     ids = []
     for i in range(20):
@@ -158,7 +159,7 @@ def test_get_related_hotkey_ranks_first(tmp_data_dir):
 
 # ---------- seed ----------
 
-def test_seed_if_empty_inserts(tmp_data_dir):
+def test_seed_if_empty_inserts(tmp_data_dir, fake_chroma):
     clear()
     n = seed_if_empty(SEED_SCRIPTS)
     assert n == len(SEED_SCRIPTS)
@@ -168,7 +169,7 @@ def test_seed_if_empty_inserts(tmp_data_dir):
     assert any(s.hotkey for s in get_all())
 
 
-def test_seed_if_empty_skips_when_present(tmp_data_dir):
+def test_seed_if_empty_skips_when_present(tmp_data_dir, fake_chroma):
     clear()
     save("user-script", "x=1")
     n = seed_if_empty(SEED_SCRIPTS)
@@ -181,7 +182,7 @@ def test_seed_if_empty_skips_when_present(tmp_data_dir):
         assert spec["title"] not in titles
 
 
-def test_seed_inserted_has_hotkey(tmp_data_dir):
+def test_seed_inserted_has_hotkey(tmp_data_dir, fake_chroma):
     clear()
     seed_if_empty(SEED_SCRIPTS)
     for s in get_all():
@@ -273,7 +274,7 @@ def test_propose_hotkey_compact_skips_fillers():
 
 # ---------- last_seed_error ----------
 
-def test_last_seed_error_empty_on_success(tmp_data_dir):
+def test_last_seed_error_empty_on_success(tmp_data_dir, fake_chroma):
     """成功 seed 后 last_seed_error 应该是空字符串。"""
     from Memory.script import last_seed_error
     clear()
@@ -285,11 +286,10 @@ def test_seed_survives_embed_error(tmp_data_dir, monkeypatch):
     """embed 失败时 seed 不应崩，save 也能继续。"""
     from Memory import script as script_mod
     from Memory.vector_store import VectorStore
-    # patch 整个 VectorStore.get_collection 工厂，返回一个
-    # add_documents 会抛错的 Chroma 替身
-    class _FakeChroma:
+
+    class _FailChroma:
         def __init__(self):
-            self._docs = {}
+            self._docs: dict = {}
         def get(self, ids=None, include=None, **kw):
             return {"ids": list(self._docs.keys()), "documents": [], "metadatas": []}
         def delete(self, ids=None, **kw):
@@ -297,8 +297,9 @@ def test_seed_survives_embed_error(tmp_data_dir, monkeypatch):
                 self._docs.pop(i, None)
         def add_documents(self, docs, ids=None, **kw):
             raise RuntimeError("simulated embed 404")
-    fake = _FakeChroma()
-    monkeypatch.setattr(VectorStore, "get_collection", lambda self, name: fake)
+        def similarity_search(self, *a, **kw): return []
+        def similarity_search_with_score(self, *a, **kw): return []
+    monkeypatch.setattr(VectorStore, "get_collection", lambda self, name: _FailChroma())
     clear()
     # save 应当不抛、应当返回值
     s = script_mod.save("foo", "x=1")

@@ -1,3 +1,46 @@
+## 0.5.1 (2026-06-08)
+
+修 TUI 候选列表方向键 + 退出热键。
+
+### 修复
+
+- **方向键反了**：`on_key` 里 ↑ 调 `action_cursor_down`、↓ 调 `action_cursor_up` —— 物理按键和光标方向相反。已恢复正常映射。
+- **候选列表顺序反直觉**：原本最相关在顶部（candidates[0]），现在改回"AI 写新在顶部，最相关在第二位"——用户按 ↓ 一次选最相关，符合"越往下越相关"的心智模型。
+- **退出热键**：Ctrl+Q 改成 Ctrl+C 两次确认（EXEC 阶段 Ctrl+C 仍保留为"中断执行"）。
+
+### 修改
+
+- `TUI/main.py` `watch_candidates` 渲染顺序反转 + `on_key` 方向键映射 + `on_key` Ctrl+C 退出分支 + `_confirm_selection` idx 映射（AI 写新从 idx==N 改为 idx==0；hotkey autorun 改成在 candidates 列表中查找匹配项的 idx+1）
+- `locales/{zh,en}.py` 5 处文案同步：welcome.shortcut_line2 / exit.confirm / help.exit / help.interrupt / hint.bar
+- `README.md` 退出热键表格行从 Ctrl+Q 改为 Ctrl+C
+- `tests/test_tui_features.py` 两个 `test_confirm_selection_*` 测试的 `lv.index` 改 0→1（候选位置）
+
+## 0.5.0 (2026-06-08)
+
+删 ollama 管理逻辑：fallback / 包管理器检测 / 多语种安装提示 / 后台健康检查线程 / 状态条 ollama 字段全删，改为 VectorStore 构造时一次性 assert。失败抛 AssertionError(i18n)，提示用户三步走：安装 → `ollama serve` → `ollama pull <model>`。
+
+### 改进
+
+- 早期产品优先简洁：移除 ~80 行 ollama 安装/检测/多语种提示/回滚 fallback 代码
+- 失败时机提前：VectorStore 构造时（on_mount 后台预热）就报错，而不是埋到第一次搜索/seed
+- 错误消息合并：i18n key `vector.ollama.down` / `vector.ollama.model_missing` 替代原先 `ollama.install.*` × 5 + `ollama.status.*` × 3 + `ollama.not_ready` 散落
+- /diag 命令简化：不再预先 ping ollama（embed 模型信息已通过 `embed: <model>` 行展示）
+- 状态条从 `[phase] │ agent │ ollama │ scripts` 简化为 `[phase] │ agent │ scripts`
+
+### 修改
+
+- `utils.py`：删 `is_ollama_installed` / `_detect_linux_pkg_manager` / `_ollama_install_hint` / `check_ollama` / `ensure_ollama`（保留 `is_ollama_running`）
+- `Memory/vector_store.py`：删 `_EMBED_FALLBACKS` / `_OLLAMA_MODELS_*` 缓存 / `_ollama_list_models` / `_ollama_has_model` / `_resolve_embed_model`；`__init__` 末尾加 assert（服务在 + model 在）
+- `TUI/main.py`：删 `_check_ollama_bg` + on_mount 启动线程 + `/diag` 里 ollama 两行；`_warmup_vector_store` 失败时通过 `_safe_notify` 推错误给用户（不再静默吞）
+- `TUI/screens.py`：删 `StatusBar.ollama_text` 字段、`update_state(ollama=...)` 参数、渲染行中段
+- `locales/{zh,en}.py`：删 21 个废弃 key（`ollama.install.*` / `ollama.status.*` / `status.ollama.*` / `diag.ollama.*` / `diag.ollama_*` / `ollama.not_ready` / `ollama.warn`），加 2 个新 key
+
+### 测试
+
+- 删 `test_ollama_url_strips_v1` / 3 个 `test_embed_model_fallback_*` / `test_i18n_ollama_install_hints`（已删逻辑对应）
+- 改 `test_status_bar_update`（去掉 `ollama` 参数引用）
+- `tests/conftest.py` 删 `_OLLAMA_MODELS_CACHE` 缓存重置 fixture
+
 ## 0.4.1 (2026-06-08)
 
 启动再加速 + hotkey 一步执行 + seed 错误提示更友好。

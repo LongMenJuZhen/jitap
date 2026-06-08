@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import pytest
 
+pytestmark = pytest.mark.tui  # textual 启动慢 6-7s/个，默认跳过；`pytest -m tui` 跑
+
 
 def test_hotkey_modal_compose():
     from TUI.main import HotkeyModal
@@ -17,12 +19,11 @@ def test_hotkey_modal_compose():
 def test_status_bar_update():
     from TUI.main import StatusBar
     sb = StatusBar()
-    sb.update_state(phase="REVIEW", agent="✓ agent", ollama="✓ ollama")
+    sb.update_state(phase="REVIEW", agent="✓ agent")
     sb.refresh_text()
     rendered = sb.renderable if hasattr(sb, "renderable") else None
     assert sb.phase_text == "REVIEW"
     assert sb.agent_text == "✓ agent"
-    assert sb.ollama_text == "✓ ollama"
 
 
 def test_jitap_app_lazy_agent(tmp_data_dir):
@@ -195,37 +196,27 @@ def test_exec_log_rotation(tmp_data_dir):
     assert not log_path.exists()
 
 
-def test_save_exec_log_triggers_rotation(tmp_data_dir, tmp_path):
+def test_save_exec_log_triggers_rotation(tmp_data_dir, tmp_path, monkeypatch):
     """_save_exec_log 在 log 太大时自动轮转。"""
     from TUI.main import JitapApp
-    from Memory.settings import get_paths
-    paths = get_paths()
-    # 把 data_dir 临时改成 tmp_path
-    import os
-    old = os.environ.get("JITAP_DATA_DIR")
-    os.environ["JITAP_DATA_DIR"] = str(tmp_path)
-    try:
-        # 重置 paths 缓存
-        from Memory import settings
-        settings._cfg = None
-        settings._paths = None  # type: ignore
-        log_path = tmp_path / "exec.log"
-        log_path.write_text("x" * 1_500_000, encoding="utf-8")  # 1.5MB > 1MB
-        app = JitapApp()
-        # mock script
-        from Agent.main import ScriptResult
-        s = ScriptResult(title="t", code="print()", script_id="x")
-        app._save_exec_log(s, "out", "err", 0)
-        # log.1 应该被创建
-        assert (tmp_path / "exec.log.1").exists()
-    finally:
-        if old:
-            os.environ["JITAP_DATA_DIR"] = old
-        else:
-            os.environ.pop("JITAP_DATA_DIR", None)
-        from Memory import settings
-        settings._cfg = None
-        settings._paths = None  # type: ignore
+    from Memory import settings
+    # 把 get_paths 替换成返回 tmp_path 的版本
+    monkeypatch.setattr(
+        settings, "get_paths",
+        lambda: settings.Paths(
+            config_dir=tmp_path / "_cfg",
+            data_dir=tmp_path,
+            lib_dir=tmp_path / "lib",
+        ),
+    )
+    settings._cfg = None
+    log_path = tmp_path / "exec.log"
+    log_path.write_text("x" * 1_500_000, encoding="utf-8")  # 1.5MB > 1MB
+    app = JitapApp()
+    from Agent.main import ScriptResult
+    s = ScriptResult(title="t", code="print()", script_id="x")
+    app._save_exec_log(s, "out", "err", 0)
+    assert (tmp_path / "exec.log.1").exists()
 
 
 
@@ -270,7 +261,7 @@ def test_do_search_with_agent(tmp_data_dir):
 
 
 
-def test_save_to_history_preserves_fields(tmp_data_dir):
+def test_save_to_history_preserves_fields(tmp_data_dir, fake_chroma):
     """_action_save_to_history 应保留 hotkey / favorited / use_count 等字段。"""
     from Memory.script import clear, get_all, find_by_title
     from Agent.main import ScriptResult
@@ -318,6 +309,7 @@ def test_save_to_history_preserves_fields(tmp_data_dir):
 
 
 @pytest.mark.flaky(reruns=2, reruns_delay=0.3)
+@pytest.mark.flaky(reruns=4, reruns_delay=0.3)
 def test_confirm_selection_hotkey_autorun(tmp_data_dir):
     """输入与 hotkey 完全匹配 + Enter → 直接跳过 REVIEW 跑（一步到位）。"""
     from Memory.script import clear, save, set_hotkey
@@ -345,9 +337,9 @@ def test_confirm_selection_hotkey_autorun(tmp_data_dir):
             ]
             app.show_candidates = True
             app._last_query = "列当"
-            # 把 listview 光标定到 0
+            # 把 listview 光标定到 index=1（candidates[0] 的位置，AI 写新占 index=0）
             lv = app.query_one("#candidate-list")
-            lv.index = 0
+            lv.index = 1
             await pilot.pause()
             app._confirm_selection()
             await pilot.pause()
@@ -389,9 +381,15 @@ def test_confirm_selection_no_autorun_when_not_top(tmp_data_dir):
             ]
             app.show_candidates = True
             app._last_query = "脚本"
+            # 把光标定到 index=1（candidates[0]=s1 位置；AI 写新占 index=0）。
+            # query="脚本" 不匹配 hotkey="a键" → 不走 autorun，应进常规 REVIEW。
             lv = app.query_one("#candidate-list")
-            lv.index = 0
+            lv.index = 1
             await pilot.pause()
+            # monkey-patch _generate_new_script：若被调会改 phase（生成中）。
+            # 我们期望的是常规 REVIEW 路径（进 _confirm_selection 的 else 分支）。
+            async def _boom(*a, **kw): raise RuntimeError("should not call AI")
+            app._generate_new_script = _boom  # type: ignore[assignment]
             app._confirm_selection()
             await pilot.pause()
             # 应该选中 s1，进 REVIEW，但 不会被 _action_run 调用

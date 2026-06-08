@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import pytest
+
+pytestmark = pytest.mark.tui
+
 
 def test_compose_runs(tmp_data_dir):
     from TUI.main import JitapApp

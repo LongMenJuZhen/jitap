@@ -9,10 +9,6 @@ MESSAGES = {
     "status.agent.loading": "⏳ agent",
     "status.agent.ok": "✓ agent",
     "status.agent.err": "✗ agent",
-    "status.ollama.checking": "… ollama",
-    "status.ollama.ok": "✓ ollama",
-    "status.ollama.bad": "✗ ollama",
-    "status.ollama.unchecked": "? ollama",
     "status.scripts.count": "{n} 📚",
 
     # ===== 输入框 placeholder / 提示 =====
@@ -76,7 +72,7 @@ MESSAGES = {
     "welcome.body3": "🔖 设了快捷键的脚本敲几个字母就能直接调出。",
     "welcome.shortcuts_title": "基本键位：",
     "welcome.shortcut_line": "  ↑/↓ 选候选    Enter 确认    Y 执行    E 编辑    S 保存",
-    "welcome.shortcut_line2": "  Ctrl+B 浏览器    Ctrl+Q 退出    ? 帮助    / 命令",
+    "welcome.shortcut_line2": "  Ctrl+B 浏览器    Ctrl+C 退出    ? 帮助    / 命令",
     "welcome.hint": "（这个弹窗只显示一次。下次直接输入就行）",
     "welcome.ok": "🚪 好的，开始 [Enter]",
 
@@ -90,7 +86,10 @@ MESSAGES = {
     "seed.injected_fail": "注入预制脚本失败：{err}",
     "seed.embed_warn": "⚠️ 预制脚本已存，但向量搜索暂不可用：{err}",
     "seed.reinjected": "已重新注入 {n} 个预制脚本",
-    "ollama.warn": "ollama 未就绪：{msg}",
+
+    # ===== 嵌入失败时的清晰错误（VectorStore 构造时 assert 用） =====
+    "vector.ollama.down": "ollama 服务未运行。请：1) 安装 ollama（https://ollama.com/download）2) 执行 `ollama serve` 启动 3) `ollama pull {model}` 拉模型后重试",
+    "vector.ollama.model_missing": "ollama 在跑但找不到 embed model {model}。请执行 `ollama pull {model}` 拉模型后重试",
 
     # ===== /list / 浏览器 =====
     "browser.delete.confirm": "删除「{title}」？",
@@ -173,9 +172,6 @@ MESSAGES = {
 
     # ===== /diag =====
     "diag.title": "📊 健康检查：",
-    "diag.ollama.running": "✓ 运行中",
-    "diag.ollama.not_running": "✗ 未运行",
-    "diag.ollama.not_installed": "✗ 未运行 (未安装)",
     "diag.data_dir": "  数据目录:  {path}  {ok}",
     "diag.config_dir": "  配置目录:  {path}  {ok}",
     "diag.llm": "  LLM:       {model} @ {url}",
@@ -255,7 +251,7 @@ MESSAGES = {
     "tab.fail": "补全失败：{err}",
 
     # ===== 退出 / 控制 =====
-    "exit.confirm": "再按一次 Ctrl+Q 退出",
+    "exit.confirm": "再按一次 Ctrl+C 退出",
     "exec.view_cleared": "已清空执行日志视图（exec.log 文件未动）",
 
     # ===== 编辑器 =====
@@ -279,12 +275,6 @@ MESSAGES = {
     "exec.fail_marker": "❌ 执行失败 (exit {code})",
     "exec.exception_marker": "💥 执行异常: {err}",
     "exec.interrupted_marker": "⏹ 已被用户中断",
-    # ollama 安装提示
-    "ollama.install.windows": "Windows: winget install Ollama.Ollama，或从 https://ollama.com/download 下载安装",
-    "ollama.install.macos": "macOS: brew install ollama，或从 https://ollama.com/download 下载安装",
-    "ollama.install.arch": "Arch Linux: sudo pacman -S ollama",
-    "ollama.install.linux_known": "Linux: 请到 https://ollama.com/download 查看对应发行版的安装方式；（检测到包管理器：{pm}）",
-    "ollama.install.linux_unknown": "Linux: 请到 https://ollama.com/download 查看对应发行版的安装方式；（未检测到包管理器）",
     # 危险操作提示
     "safety.findings.empty": "（未发现危险操作）",
     "safety.findings.title": "⚠️  检测到 {n} 处可能的危险操作：",
@@ -295,8 +285,8 @@ MESSAGES = {
     "cmd.help.line": "  {cmd}  {desc}",
     "help.title": "🛠  jitap 快捷键",
     "help.global": "全局：",
-    "help.exit": "Ctrl+Q  退出（按两次）",
-    "help.interrupt": "Ctrl+C  中断正在执行的脚本",
+    "help.exit": "Ctrl+C  退出（按两次）",
+    "help.interrupt": "Ctrl+C  中断正在执行的脚本（EXEC 阶段）",
     "help.show": "?       显示本帮助",
     "help.input": "INPUT 阶段：",
     "help.updown": "↑/↓     选候选",
@@ -355,13 +345,9 @@ MESSAGES = {
     "ai.title_prefix_robot": "🤖 ",
     "ai.title_prefix_ai": "AI 生成的脚本: ",
 
-    # ===== Round 4: hint bar / ollama not ready / fav list / diag details / utils.ollama messages / agent description / browser bindings =====
-    "hint.bar": "输入: ↑↓选  Enter确认  ESC清空  |  审阅: Y执行  E编辑  S保存  ESC返回  |  执行: ESC返回  O展开  Ctrl+C中断  |  全局: Ctrl+Q退出  ?帮助",
-    "ollama.not_ready": "ollama 未就绪：{msg}",
+    # ===== Round 4: hint bar / fav list / diag details / agent description / browser bindings =====
+    "hint.bar": "输入: ↑↓选  Enter确认  ESC清空  |  审阅: Y执行  E编辑  S保存  ESC返回  |  执行: ESC返回  O展开  Ctrl+C中断  |  全局: Ctrl+C退出(按两次)  ?帮助",
     "fav.line_inline": "  {title}{hk}  (用了 {n} 次)",
-    "diag.ollama_ok": "✓ 运行中",
-    "diag.ollama_bad": "✗ 未运行",
-    "diag.ollama_not_installed": " (未安装)",
     "diag.data_dir": "  数据目录:  {path}  {mark}",
     "diag.config_dir": "  配置目录:  {path}  {mark}",
     "diag.mark_ok": "✓",
@@ -371,9 +357,6 @@ MESSAGES = {
     "diag.agent_ready": "✓ 就绪",
     "diag.agent_loading": "⏳ 还在加载",
     "diag.lib_summary": "  脚本库:  {total} 个 ({favs} 收藏, {hk} 快捷键)",
-    "ollama.status.running": "ollama 正在运行",
-    "ollama.status.installed_not_running": "ollama 已安装但未运行，请执行 `ollama serve` 启动",
-    "ollama.status.not_detected": "未检测到 ollama。{hint}",
     "agent.search_result_desc": "📊 用了 {n} 次  │  {prompt}",
     "binding.cancel": "取消",
     "binding.dismiss": "关闭",
