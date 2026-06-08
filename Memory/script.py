@@ -4,10 +4,22 @@
 设计：Chroma 向量库是**唯一真相**。所有脚本数据
 （title / code / prompt / use_count / created_at / hotkey /
 favorited / last_used_at）都存在 Chroma 的 metadata 里，
-外加一份"相似度检索用的描述文本"（由 _script_describe 拼接）。
+外加一份"相似度检索用的描述文本"（_script_doc 拼接）。
 Chroma 自己管持久化（lib_dir）。
 
 API 是纯函数式：每个函数内部自己拿 collection，不用类。
+
+本文件结构（按函数功能）：
+
+    内部 helper   _script_doc / _collection / _record_to_script
+                 / _meta_from_script / _patch_metadata / _match_by_title
+    读            get / get_all / get_recent / get_stats / get_favorites
+                 / get_by_hotkey / get_hotkey_candidates / get_top
+                 / find_by_title / get_related
+    写            save / remove / clear
+    元数据改     increment_use / update_code
+    快捷键/收藏  propose_hotkey / set_hotkey / toggle_favorite
+    首次启动     seed_if_empty / is_seeded / last_seed_error
 """
 
 from __future__ import annotations
@@ -60,16 +72,19 @@ def _collection():
 def _record_to_script(record: dict) -> Script:
     """Chroma 记录 → Script 值对象。"""
     meta = record["metadata"] or {}
+    sid = record["id"]
+    # 反射式转换：按 Script 字段类型逐个 coerce。chroma metadata 都是字符串，
+    # 但 Script 注解有 int/bool，需要还原。
     return Script(
-        script_id=record["id"],
-        title=meta.get("title", record["id"]),
-        code=meta.get("code", ""),
-        prompt=meta.get("prompt", ""),
-        use_count=int(meta.get("use_count", 0)),
-        created_at=meta.get("created_at", ""),
-        hotkey=meta.get("hotkey", "") or "",
-        favorited=bool(meta.get("favorited", False)),
-        last_used_at=meta.get("last_used_at", "") or "",
+        script_id=sid,
+        title=meta.get("title", sid) or sid,
+        code=meta.get("code", "") or "",
+        prompt=meta.get("prompt", "") or "",
+        use_count=int(meta.get("use_count") or 0),
+        created_at=meta.get("created_at", "") or "",
+        hotkey=meta.get("hotkey") or "",
+        favorited=bool(meta.get("favorited")),
+        last_used_at=meta.get("last_used_at") or "",
     )
 
 

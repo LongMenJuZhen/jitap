@@ -7,7 +7,6 @@ Agent 模块 — 调用 LLM 生成脚本。
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
 from typing import AsyncIterator
 from anthropic import Anthropic
@@ -134,20 +133,27 @@ class Agent:
                     return title
         return prompt[:20] + ("..." if len(prompt) > 20 else "")
 
+    @staticmethod
+    def _build_lib_context(docs) -> str:
+        """把 lib 检索结果拼成 RAG 上下文文本。"""
+        if not docs:
+            return "（无可用库文档）"
+        return "\n\n".join(
+            f"--- {doc.metadata.get('name', 'unknown')} ---\n{doc.page_content[:1000]}"
+            for doc in docs
+        )
+
     def generate_full(
         self,
         prompt: str,
         lib_memory_results: list,
         max_tokens: int = 4096,
     ) -> ScriptResult:
-        if lib_memory_results:
-            docs_text = "\n\n".join(
-                f"--- {doc.metadata.get('name', 'unknown')} ---\n{doc.page_content[:1000]}"
-                for doc in lib_memory_results
-            )
-        else:
-            docs_text = "（无可用库文档）"
-        return self.generate(prompt, lib_context=docs_text, max_tokens=max_tokens)
+        return self.generate(
+            prompt,
+            lib_context=self._build_lib_context(lib_memory_results),
+            max_tokens=max_tokens,
+        )
 
     # ======================== 高级接口（供 TUI 调用） ========================
 
@@ -180,13 +186,9 @@ class Agent:
         names = [d.metadata.get("name", "?") for d in lib_results]
         yield f"__LIB_CONTEXT__:{','.join(names)}\n"
 
-        if lib_results:
-            lib_context = "\n\n".join(
-                f"--- {doc.metadata.get('name', 'unknown')} ---\n{doc.page_content[:1000]}"
-                for doc in lib_results
-            )
-        else:
-            lib_context = "（无可用库文档）"
+        lib_context = self._build_lib_context(lib_results)
+        system = self._build_system_prompt(lib_context)
+        user = self._build_user_prompt(query)
 
         system = self._build_system_prompt(lib_context)
         user = self._build_user_prompt(query)
