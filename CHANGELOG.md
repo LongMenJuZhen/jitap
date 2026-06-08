@@ -1,3 +1,12 @@
+## 0.5.2 (2026-06-08)
+
+仓库内部维护性优化，不引入新功能。本次拆两个分支：
+
+- **`chore/doc-and-readability`**：删 `utils.py`、删 unused imports、修 README/AGENTS.md、文档顶部加功能分区
+- **`refactor/pass2`**：抽 `tests/_chroma_fake.py` 共享、抽 `Agent._build_lib_context`、抽 `TUI._schedule` 调度封装
+
+详见各分支 commit history。
+
 ## 0.5.1 (2026-06-08)
 
 修 TUI 候选列表方向键 + 退出热键。
