@@ -20,14 +20,10 @@ from Memory.vector_store import VectorStore, get_vector_store
 logger = logging.getLogger(__name__)
 
 
-def _lib_describe(readme: str) -> str:
-    """lib 的"相似度检索描述"：原样存整份 README（用于 RAG 上下文）。"""
-    return readme
-
-
 def _lib_doc(readme: str, meta: dict) -> Document:
-    """包一层：调用方只关心"业务对象 + 描述文本"，不必接触 langchain 字段名。"""
-    return Document(page_content=_lib_describe(readme), metadata=meta)
+    """包一层：调用方只关心"业务对象 + 描述文本"，不必接触 langchain 字段名。
+    描述文本就是 README 全文（用于 RAG 上下文）。"""
+    return Document(page_content=readme, metadata=meta)
 
 
 # ======================== PyPI 工具函数 ========================

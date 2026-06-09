@@ -74,9 +74,3 @@ def get_config() -> Dynaconf:
             merge_enabled=True,
         )
     return _cfg
-
-
-# 向后兼容：旧代码 `get_settings()` 仍可用
-def get_settings():
-    """已废弃。请改用 `get_config()` 拿 Dynaconf + `get_paths()` 拿路径。"""
-    return get_config()

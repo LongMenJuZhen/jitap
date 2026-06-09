@@ -5,8 +5,6 @@ TUI 中的弹窗 / 状态栏组件。
 """
 
 from __future__ import annotations
-import datetime
-from datetime import datetime
 
 import asyncio
 from typing import Optional
@@ -183,7 +181,7 @@ def mark_welcome_shown() -> None:
     flag = get_paths().data_dir / ".welcome_shown"
     try:
         flag.parent.mkdir(parents=True, exist_ok=True)
-        flag.write_text(datetime.now().isoformat(), encoding="utf-8")
+        flag.touch()  # 写个空文件做标记；具体值不重要
     except Exception:
         pass
 

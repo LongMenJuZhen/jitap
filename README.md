@@ -143,13 +143,13 @@ uv run textual run --dev TUI/main.py:JitapApp
 
 #### 关于依赖管理
 
-保证ollama可用是包管理器的工作，程序不应该内置太多的逻辑去处理这件事。
-现在在嵌入时使用的是ollma,为了保证ollama可用带来了许多复杂度（回滚，通过各种包管理器安装。。。。。。）。
-作为一个早期产品，为了保持这个程序的简洁，程序只会用前用断言确认一下ollama可用（不可用就报错自行安装，启动，pull 模型）
+保证 ollama 可用是用户/包管理器的事，程序不内置太多逻辑去处理这件事。
+0.5.0 起，jitap 在首次构造 `VectorStore` 时一次性 assert ollama 服务在跑 + embed model 已 pull；不可用就抛清晰错误，让用户自己解决（安装 / `ollama serve` / `ollama pull <model>`）。
 
 #### 配置文件的生命周期
-默认配置放包里
-安装后检测到配置路径没有就生成一个新的配置文件，如果缺少某个设置就
+
+默认配置打包在 `Memory/Config/config.toml`。`Memory/settings.get_config` 用 Dynaconf 的 `settings_files=[用户配置, 打包配置]` 列表——Dynaconf 会自动用第一个存在的文件，等价于“用户有就用用户的，否则用包里默认”。无需代码做“复制 / 追加节”这类维护。
+
 ### 数据存储
 
 | 内容 | 位置 |

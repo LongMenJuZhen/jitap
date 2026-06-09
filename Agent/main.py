@@ -7,7 +7,6 @@ Agent 模块 — 调用 LLM 生成脚本。
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
 from typing import AsyncIterator
 from anthropic import Anthropic
