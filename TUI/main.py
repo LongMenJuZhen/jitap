@@ -41,6 +41,7 @@ import time
 import tempfile
 import threading
 from enum import Enum, auto
+from pathlib import Path
 from typing import cast
 
 from textual.app import App, ComposeResult
@@ -88,6 +89,13 @@ def _summarize_output(stdout: str, stderr: str, returncode: int) -> str:
         if "Traceback" in blob:
             parts.append(_t("exec.summarize.traceback"))
         return "\n".join(parts)
+
+
+def _schedule(coro) -> None:
+    """asyncio.create_task 的轻量封装——所有 TUI 内部"fire-and-forget 异步任务"
+    统一走这里，便于以后插埋点（日志 / 异常回调 / 串行队列）。
+    """
+    asyncio.create_task(coro)
 
 
 class Phase(Enum):
@@ -678,13 +686,13 @@ class JitapApp(App):
 
         if self.phase is Phase.REVIEW:
             if event.key == "y":
-                asyncio.create_task(self._action_run())
+                _schedule(self._action_run())
                 event.stop()
             elif event.key == "e":
                 self._action_edit()
                 event.stop()
             elif event.key == "s":
-                asyncio.create_task(self._action_save_to_history())
+                _schedule(self._action_save_to_history())
                 event.stop()
             elif event.key == "escape":
                 if self._ai_task and not self._ai_task.done():
@@ -812,7 +820,7 @@ class JitapApp(App):
                 self._render_code(self.selected_script)
                 self.phase = Phase.REVIEW
                 # 用户输入 /run 明确要跳过审阅，直接执行
-                asyncio.create_task(self._action_run())
+                _schedule(self._action_run())
             elif name in ("diag", "diagnose", "check"):
                 # 跨多项检查
                 from Memory.settings import get_config, get_paths
@@ -1047,7 +1055,6 @@ class JitapApp(App):
                         lines2.append(_t("top.line_named", i=i, star=star, title=s2.title, hk=hk, n=s2.use_count))
                     self.notify(chr(10).join(lines2), timeout=6)
             elif name == "docs":
-                from pathlib import Path
                 readme = Path(__file__).parent.parent / "README.md"
                 if not readme.exists():
                     self.notify(_t("docs.no_readme"), severity="warning", timeout=2)
@@ -1220,7 +1227,7 @@ class JitapApp(App):
                         self.show_candidates = False
                         self.query = ""
                         self.notify(_t("run.autorun", hk=q, title=c.title), timeout=2)
-                        asyncio.create_task(self._action_run())
+                        _schedule(self._action_run())
                         return
                     break
 
@@ -1279,11 +1286,11 @@ class JitapApp(App):
     def on_button_pressed(self, event: Button.Pressed) -> None:
         bid = event.button.id
         if bid == "btn-run":
-            asyncio.create_task(self._action_run())
+            _schedule(self._action_run())
         elif bid == "btn-edit":
             self._action_edit()
         elif bid == "btn-save":
-            asyncio.create_task(self._action_save_to_history())
+            _schedule(self._action_save_to_history())
 
     async def _action_run(self) -> None:
         """执行脚本，进入 EXEC 阶段，异步不阻塞 UI。"""
