@@ -19,7 +19,7 @@ from typing import TYPE_CHECKING
 # 预热线程 / 首次搜索 / seed）。
 
 if TYPE_CHECKING:
-    # 仅给静态分析器/IDE 看的类型，运行时仍走 get_collection 内的 lazy import。
+    # 仅给静态分析器/IDE 看的类型，运行时仍走 get_collection 内的 lazy import。pycharm看来对lazy import还不友好，先这么hack着
     from langchain_chroma import Chroma
 
 logger = logging.getLogger(__name__)
