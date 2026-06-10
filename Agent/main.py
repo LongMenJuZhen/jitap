@@ -62,6 +62,7 @@ class Agent:
             f"- 只输出一个完整的、可运行的 Python 脚本，不要有任何额外解释\n"
             f"- 如果需要额外依赖，请在脚本开头用 `# requirements: xxx` 注释说明\n"
             f"- 脚本应该是独立可执行的，带 main 函数或 if __name__ == '__main__' 块\n"
+            f"- 脚本生成完后，**另起一行**输出 `__SUGGESTED_HOTKEY__:<2-8 字符的小写英文短语>` 作为推荐快捷键（例如 `__SUGGESTED_HOTKEY__:img-resize`）。短语用 `-` 或字母数字，不用空格或中文\n"
         )
 
     def _build_user_prompt(self, prompt: str) -> str:
