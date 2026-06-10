@@ -269,7 +269,7 @@ MESSAGES = {
     "ai.title_prefix_ai": "AI generated script: ",
 
     # ===== Round 4: hint bar / fav list / diag details / agent description / browser bindings =====
-    "hint.bar": "Input: ↑↓ select  Enter confirm  ESC clear  |  Review: Y run  E edit  S save  ESC back  |  Exec: ESC back  O expand  Ctrl+C interrupt  |  Global: Ctrl+C quit(press twice)  ? help",
+    "hint.bar": "Input: ↑↓ select  Enter confirm  ESC clear  |  Review: Y run  E edit  S save  ESC back  |  Exec: ESC back  O expand  Ctrl+C interrupt  |  Global: Ctrl+Q quit  ? help",
     "fav.line_inline": "  {title}{hk}  (used {n} times)",
     "diag.data_dir": "  Data dir:  {path}  {mark}",
     "diag.config_dir": "  Config dir:  {path}  {mark}",

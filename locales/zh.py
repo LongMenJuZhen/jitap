@@ -256,7 +256,6 @@ MESSAGES = {
     "tab.fail": "补全失败：{err}",
 
     # ===== 退出 / 控制 =====
-    "exit.confirm": "再按一次 Ctrl+C 退出",
     "exec.view_cleared": "已清空执行日志视图（exec.log 文件未动）",
 
     # ===== 编辑器 =====
@@ -290,7 +289,7 @@ MESSAGES = {
     "cmd.help.line": "  {cmd}  {desc}",
     "help.title": "🛠  jitap 快捷键",
     "help.global": "全局：",
-    "help.exit": "Ctrl+C  退出（按两次）",
+    "help.exit": "Ctrl+Q  退出整个程序",
     "help.interrupt": "Ctrl+C  中断正在执行的脚本（EXEC 阶段）",
     "help.show": "?       显示本帮助",
     "help.input": "INPUT 阶段：",
@@ -351,7 +350,7 @@ MESSAGES = {
     "ai.title_prefix_ai": "AI 生成的脚本: ",
 
     # ===== Round 4: hint bar / fav list / diag details / agent description / browser bindings =====
-    "hint.bar": "输入: ↑↓选  Enter确认  ESC清空  |  审阅: Y执行  E编辑  S保存  ESC返回  |  执行: ESC返回  O展开  Ctrl+C中断  |  全局: Ctrl+C退出(按两次)  ?帮助",
+    "hint.bar": "输入: ↑↓选  Enter确认  ESC清空  |  审阅: Y执行  E编辑  S保存  ESC返回  |  执行: ESC返回  O展开  Ctrl+C中断  |  全局: Ctrl+Q退出  ?帮助",
     "fav.line_inline": "  {title}{hk}  (用了 {n} 次)",
     "diag.data_dir": "  数据目录:  {path}  {mark}",
     "diag.config_dir": "  配置目录:  {path}  {mark}",

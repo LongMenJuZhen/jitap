@@ -328,9 +328,6 @@ class JitapApp(App):
 
     def on_mount(self) -> None:
         """App 启动后：根据 cfg.ui_language 切换语言，后台预热 agent，seed 脚本，弹 hotkey 建议。"""
-        # 删 textual 默认 Ctrl+Q 退出 binding（priority=True 会绕过 on_key 走 quit 动作）。
-        # textual 父类 BINDINGS 在子 class body 重置为 [] 仍会被合并，所以这里直接 pop 掉注册表里的 ctrl+q。
-        self._bindings.key_to_bindings.pop("ctrl+q", None)
 
         try:
             from Memory.settings import get_config
@@ -721,23 +718,10 @@ class JitapApp(App):
             event.stop()
             return
 
-        # Ctrl+C：EXEC 阶段中断脚本；INPUT/REVIEW 阶段两次确认退出。
-        if event.key == "ctrl+c":
-            if self.phase is Phase.EXEC:
-                asyncio.create_task(self._abort_running())
-                event.stop()
-                return
-            # 非 EXEC：两次确认退出（与原 Ctrl+Q 行为一致）
-            if self.phase is not Phase.INPUT:
-                self._to_input()
-                event.stop()
-                return
-            if not self._exit_confirm:
-                self._exit_confirm = True
-                self.notify(_t("exit.confirm"), severity="warning", timeout=2)
-                event.stop()
-                return
-            self.exit()
+        # Ctrl+C：只在 EXEC 阶段中断脚本。其它阶段不响应（让 Ctrl+Q 走原生命退出）。
+        if event.key == "ctrl+c" and self.phase is Phase.EXEC:
+            asyncio.create_task(self._abort_running())
+            event.stop()
             return
 
         if self.phase is Phase.INPUT:

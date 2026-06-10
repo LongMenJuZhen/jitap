@@ -267,7 +267,7 @@ MESSAGES = {
     "ai.title_prefix_ai": "AI 生成スクリプト: ",
 
     # ===== Round 4: ヒント バー / お気に入り一覧 / diag 詳細 / エージェント説明 / ブラウザ キーバインド =====
-    "hint.bar": "入力: ↑↓ 選択  Enter 確定  ESC クリア  |  レビュー: Y 実行  E 編集  S 保存  ESC 戻る  |  実行: ESC 戻る  O 展開  Ctrl+C 中断  |  グローバル: Ctrl+C 終了(2 回)  ? ヘルプ",
+    "hint.bar": "入力: ↑↓ 選択  Enter 確定  ESC クリア  |  レビュー: Y 実行  E 編集  S 保存  ESC 戻る  |  実行: ESC 戻る  O 展開  Ctrl+C 中断  |  グローバル: Ctrl+Q 終了  ? ヘルプ",
     "fav.line_inline": "  {title}{hk}  ({n} 回使用)",
     "diag.data_dir": "  データ ディレクトリ:  {path}  {mark}",
     "diag.config_dir": "  設定ディレクトリ:  {path}  {mark}",
