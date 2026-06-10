@@ -701,6 +701,18 @@ class JitapApp(App):
         self._last_query = event.value
         self._exit_confirm = False
 
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        """输入框按 Enter：斜杠命令（/xxx）走命令处理，否则当作查询/AI 写新。"""
+        text = (event.value or "").strip()
+        if not text:
+            return
+        if text.startswith("/"):
+            _schedule(self._run_command(text))
+            self.query = ""
+            event.stop()
+            return
+        # 非斜杠：当作查询（_action_run / candidate selection 走 on_key 的 Enter）
+
     def on_key(self, event) -> None:
         # 帮助
         if event.key == "question_mark" and self.phase is Phase.INPUT:

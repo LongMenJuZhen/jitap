@@ -397,3 +397,32 @@ def test_confirm_selection_no_autorun_when_not_top(tmp_data_dir):
             assert app.selected_script.script_id == s1.script_id
 
     asyncio.run(_run())
+
+
+def test_on_input_submitted_dispatches_slash_command(tmp_data_dir):
+    """on_input_submitted: 输入 /xxx 走 _run_command（不只候选确认）。"""
+    from unittest.mock import MagicMock
+    from TUI.main import JitapApp, Input
+
+    async def _run():
+        app = JitapApp()
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            called = {}
+            async def fake(cmd):
+                called["cmd"] = cmd
+            app._run_command = fake  # type: ignore[assignment]
+            # 模拟输入 /help 提交
+            from textual.events import Event
+            ev = MagicMock(spec=Input.Submitted)
+            ev.value = "/help"
+            ev.stop = lambda: None
+            app.on_input_submitted(ev)
+            # 等待 schedule 任务跑完
+            await pilot.pause()
+            assert called.get("cmd") == "/help"
+            # 输入框应被清空
+            assert app.query == ""
+
+    asyncio.run(_run())
+
