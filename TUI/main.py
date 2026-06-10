@@ -112,6 +112,10 @@ class Phase(Enum):
 class JitapApp(App):
     """jitap 主应用。"""
 
+    # 覆盖 textual 默认的 Ctrl+Q 退出（priority=True 会绕过 on_key 走 quit 动作）。
+    # 我们要的是"Ctrl+C 两次确认"——把所有键盘 binding 关掉，统一走 on_key。
+    BINDINGS: list = []
+
     CSS = """
     Screen { align: center middle; }
 
