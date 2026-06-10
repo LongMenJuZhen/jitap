@@ -328,6 +328,10 @@ class JitapApp(App):
 
     def on_mount(self) -> None:
         """App 启动后：根据 cfg.ui_language 切换语言，后台预热 agent，seed 脚本，弹 hotkey 建议。"""
+        # 删 textual 默认 Ctrl+Q 退出 binding（priority=True 会绕过 on_key 走 quit 动作）。
+        # textual 父类 BINDINGS 在子 class body 重置为 [] 仍会被合并，所以这里直接 pop 掉注册表里的 ctrl+q。
+        self._bindings.key_to_bindings.pop("ctrl+q", None)
+
         try:
             from Memory.settings import get_config
             lang = getattr(get_config(), "ui_language", "zh") or "zh"
