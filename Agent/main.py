@@ -25,6 +25,7 @@ class ScriptResult:
     hotkey: str = ""
     favorited: bool = False
     use_count: int = 0
+    suggested_hotkey: str = ""  # AI 在生成脚本时建议的快捷键；空 = 无建议
 
 
 class Agent:
@@ -187,9 +188,6 @@ class Agent:
         yield f"__LIB_CONTEXT__:{','.join(names)}\n"
 
         lib_context = self._build_lib_context(lib_results)
-        system = self._build_system_prompt(lib_context)
-        user = self._build_user_prompt(query)
-
         system = self._build_system_prompt(lib_context)
         user = self._build_user_prompt(query)
 

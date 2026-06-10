@@ -71,3 +71,9 @@ def test_user_instruction_injected(tmp_data_dir):
     agent.generate("hello", lib_context="")
     system = client.messages.create.call_args.kwargs["system"]
     assert "USER_CUSTOM_RULE" in system
+
+
+# 注：generate_script 流解析 __SUGGESTED_HOTKEY__:xxx 标签的逻辑
+# 在 TUI/main.py:_generate_new_script 端（不属于 Agent 层关注范围），
+# 测试见 tests/test_tui_features.py（@pytest.mark.tui）。
+

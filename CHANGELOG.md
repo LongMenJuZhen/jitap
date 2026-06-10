@@ -7,6 +7,26 @@
 
 详见各分支 commit history。
 
+## 0.5.2 (2026-06-09)
+
+Hotkey 改造：AI 提议 + 程序冲突解决。
+
+### 改进
+
+- 旧 `propose_hotkey(title)` 用汉字首字符启发式——**只对中文标题有效**，对英文标题生成的 hotkey 毫无意义。
+- 新流程：AI 写脚本时返回 `__SUGGESTED_HOTKEY__:xxx` 控制标签；存到 Script metadata.suggested_hotkey；阈值弹窗优先用 AI 建议。
+- 冲突解决：HotkeyModal 切到冲突态（`conflict_taken_by` 构造参数），输入框预填后缀建议 `xy2/xy3/...`；用户三态 `[覆盖][换一个][跳过]`。
+- `Memory.script.probe_hotkey()` 探针 API：仅查不写。`set_hotkey()` 保留为"直接提交"语义（调用方已处理冲突）。
+
+### 修改
+
+- `Agent/main.py`：`_build_system_prompt` 加 hotkey 协议说明；`generate_script` 流解析 `__SUGGESTED_HOTKEY__` 标签；`ScriptResult` 加 `suggested_hotkey: str = ""`
+- `Memory/script.py`：`Script` dataclass 加 `suggested_hotkey: str = ""` + `_meta_from_script` / `_record_to_script` 透传；`save()` 扩参；新增 `probe_hotkey()` / `suggest_suffix_hotkey()` / `get_suggested_hotkey_pending()`；`get_hotkey_candidates` 排序优先 AI 建议
+- `TUI/main.py`：`_generate_new_script` 解析标签填 ScriptResult.suggested_hotkey；`_action_save_to_history` 透传到 save；`_ask_hotkeys` 优先 AI 建议候选；`_push_next_hotkey_modal` probe→冲突态→二次 probe 防 race
+- `TUI/screens.py`：`HotkeyModal` 加 `conflict_taken_by` / `suffix_suggestion` / `ai_suggested` 参数；冲突态 UI（提示文本+ 3 按钮 + 实时 probe toast）；`on_input_changed` 实时反馈
+- `locales/{zh,en,ja}.py`：5 个新 key（`hotkey.ai_suggested_body` / `hotkey.action_overwrite` / `hotkey.action_change` / `hotkey.conflict_taken` / `hotkey.suggest_suffix`）
+- `pyproject.toml` 0.5.1 → 0.5.2
+
 ## 0.5.1 (2026-06-08)
 
 修 TUI 候选列表方向键 + 退出热键。

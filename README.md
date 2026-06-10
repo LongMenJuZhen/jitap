@@ -136,7 +136,11 @@ uv run textual run --dev TUI/main.py:JitapApp
 - `H` 改快捷键（可清除）
   
 ## 开发
-  
+
+### todo
+- rewrite in ~~english~~ rust
+- 用一个真实的场景测试
+- 长期agent
 ### 决策
   
 #### 关于一系列本地模型的考虑

@@ -477,12 +477,23 @@ class JitapApp(App):
         self.push_screen(WelcomeModal())
 
     def _ask_hotkeys(self) -> None:
-        """弹第一个 hotkey 建议（若没有就什么都不做）。"""
+        """弹第一个 hotkey 建议（若没有就什么都不做）。
+
+        优先级：
+        1. 有 AI 建议且未注册的脚本（语义最准）—— get_suggested_hotkey_pending
+        2. 用过足够多次但还没 hotkey 的脚本（fallback）—— get_hotkey_candidates
+        """
         if self._hotkey_ask_stopped:
             return
         try:
-            from Memory.script import get_hotkey_candidates
-            candidates = get_hotkey_candidates(threshold=3)
+            from Memory.script import get_suggested_hotkey_pending, get_hotkey_candidates
+            # 优先 AI 建议的
+            candidates = get_suggested_hotkey_pending(threshold=3)
+            # 拼上启发式候选（去重——避免同一条弹两次）
+            seen = {s.script_id for s in candidates}
+            for s in get_hotkey_candidates(threshold=3):
+                if s.script_id not in seen:
+                    candidates.append(s)
         except Exception:
             return
         if not candidates:
@@ -493,9 +504,34 @@ class JitapApp(App):
         if idx >= len(candidates):
             return
         s = candidates[idx]
-        from Memory.script import propose_hotkey
-        proposed = propose_hotkey(s.title)
-        modal = HotkeyModal(s.title, s.use_count, proposed or s.title[:2])
+        # AI 建议优先；空再启发式
+        if s.suggested_hotkey:
+            proposed = s.suggested_hotkey
+            ai_suggested = True
+        else:
+            from Memory.script import propose_hotkey
+            proposed = propose_hotkey(s.title)
+            ai_suggested = False
+
+        # probe 一下建议 hotkey 是否冲突，决定 modal 走冲突态
+        conflict_taken_by = None
+        suffix_suggestion = ""
+        from Memory.script import probe_hotkey, suggest_suffix_hotkey, get_by_hotkey
+        taken = probe_hotkey(proposed)
+        if taken is not None and taken.script_id != s.script_id:
+            conflict_taken_by = taken
+            suffix = suggest_suffix_hotkey(proposed)
+            if suffix:
+                suffix_suggestion = suffix
+
+        modal = HotkeyModal(
+            s.title,
+            s.use_count,
+            proposed,
+            conflict_taken_by=conflict_taken_by,
+            suffix_suggestion=suffix_suggestion,
+            ai_suggested=ai_suggested,
+        )
 
         def _on_result(result: str | None) -> None:
             if result is None:
@@ -503,11 +539,41 @@ class JitapApp(App):
                 self._hotkey_ask_stopped = True
                 return
             if result:
-                # 用户确认了快捷键
+                # 用户确认了快捷键（modal 已处理好冲突 / 后缀）
                 try:
-                    from Memory.script import set_hotkey
-                    set_hotkey(s.script_id, result)
-                    self.notify(_t("hotkey.set_ok", title=s.title, hk=result), timeout=3)
+                    from Memory.script import set_hotkey, probe_hotkey
+                    # 二次 probe 防 race：modal 关闭期间可能别的脚本抢了
+                    taken = probe_hotkey(result)
+                    if taken is not None and taken.script_id != s.script_id:
+                        # 还是冲突 —— 让程序提个后缀
+                        from Memory.script import suggest_suffix_hotkey
+                        alt = suggest_suffix_hotkey(taken.hotkey or result)
+                        if alt:
+                            self.notify(
+                                _t(
+                                    "hotkey.conflict_taken",
+                                    hk=result,
+                                    title=taken.title,
+                                )
+                                + f" — {_t('hotkey.suggest_suffix', hk=alt)}",
+                                severity="warning",
+                                timeout=4,
+                            )
+                            set_hotkey(s.script_id, alt)
+                            self.notify(
+                                _t("hotkey.set_ok", title=s.title, hk=alt), timeout=3
+                            )
+                        else:
+                            self.notify(
+                                _t("hotkey.conflict_taken", hk=result, title=taken.title),
+                                severity="warning",
+                                timeout=4,
+                            )
+                    else:
+                        set_hotkey(s.script_id, result)
+                        self.notify(
+                            _t("hotkey.set_ok", title=s.title, hk=result), timeout=3
+                        )
                 except Exception as e:
                     self.notify(_t("hotkey.set_fail", err=e), severity="error", timeout=3)
             # 继续下一个
@@ -1254,7 +1320,7 @@ class JitapApp(App):
         try:
             async for chunk in self._get_agent().generate_script(query):
                 buffer += chunk
-                # 过滤掉内部控制标签
+                # 过滤掉内部控制标签（包括 __SUGGESTED_HOTKEY__）
                 if chunk.startswith("__") and "__" in chunk[2:]:
                     continue
                 self._stream_code(buffer)
@@ -1264,10 +1330,15 @@ class JitapApp(App):
             self._to_input()
             return
 
-        # 清理 buffer 中的内部标签
-        for tag in ("__LIB_CONTEXT__:", "__THINKING__", "__THINKING_START__", "__TEXT_START__"):
+        # 清理 buffer 中的内部标签行（__LIB_CONTEXT__:/__THINKING__/__SUGGESTED_HOTKEY__:）
+        # 提取 suggested_hotkey（如果 AI 在末尾给了）
+        suggested_hotkey = ""
+        for line in buffer.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("__SUGGESTED_HOTKEY__:"):
+                suggested_hotkey = stripped.split(":", 1)[1].strip()
+        for tag in ("__LIB_CONTEXT__:", "__THINKING__", "__THINKING_START__", "__TEXT_START__", "__SUGGESTED_HOTKEY__:"):
             if tag in buffer:
-                # 简单丢弃带标签的行
                 buffer = chr(10).join(
                     line for line in buffer.splitlines()
                     if not line.startswith("__") or tag not in line
@@ -1278,6 +1349,7 @@ class JitapApp(App):
             code=buffer,
             description=_t("description.ai_new", query=query),
             is_new=True,
+            suggested_hotkey=suggested_hotkey,
         )
         self._render_code(self.selected_script)
 
@@ -1465,6 +1537,7 @@ class JitapApp(App):
                 title=title or _t("common.unnamed"),
                 code=self.selected_script.code,
                 prompt=self._last_query or self.selected_script.description,
+                suggested_hotkey=self.selected_script.suggested_hotkey,
             )
             # 同步选中的 ScriptResult，保留所有元数据
             from Agent.main import ScriptResult as _SR

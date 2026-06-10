@@ -24,6 +24,13 @@ class HotkeyModal(ModalScreen[Optional[str]]):
         非空 str: 用户确认以此为快捷键
         "": 用户跳过这一条（下次还会再问）
         None: 用户中止本次会话（ESC 或「以后再说」），不再弹下一个
+
+    冲突态：当 `conflict_taken_by: Script` 传入，表示 AI 推荐的 hotkey
+    已被这个脚本占用。Modal 切到「冲突态」：
+    - 输入框预填 suggested + 数字后缀（probe_hotkey 兜底建议），让用户能一键接受
+    - 按钮变成 [覆盖] [换] [跳过]
+    - 用户改输入框：实时 probe，冲突时弹 `_conflict_toast` 提示
+    - 返回值：同正常态
     """
 
     BINDINGS = [
@@ -35,7 +42,7 @@ class HotkeyModal(ModalScreen[Optional[str]]):
         align: center middle;
     }
     #hotkey-modal {
-        width: 60;
+        width: 70;
         height: auto;
         border: thick $accent;
         background: $surface;
@@ -49,6 +56,9 @@ class HotkeyModal(ModalScreen[Optional[str]]):
         margin-bottom: 1;
         color: $text-muted;
     }
+    #hotkey-suggest {
+        margin-bottom: 1;
+    }
     #hotkey-input {
         margin: 1 0;
     }
@@ -59,27 +69,97 @@ class HotkeyModal(ModalScreen[Optional[str]]):
     #hotkey-buttons Button {
         margin: 0 1;
     }
+    #hotkey-toast {
+        color: $warning;
+        text-style: bold;
+        height: 1;
+    }
     """
 
-    def __init__(self, script_title: str, use_count: int, proposed: str) -> None:
+    def __init__(
+        self,
+        script_title: str,
+        use_count: int,
+        proposed: str,
+        *,
+        conflict_taken_by: Optional[object] = None,  # Script 占用者
+        suffix_suggestion: str = "",  # 冲突时程序提议的 "xy2"
+        ai_suggested: bool = False,  # 标题 / 描述区分 "AI 建议" vs "使用频繁"
+    ) -> None:
         super().__init__()
         self.script_title = script_title
         self.use_count = use_count
         self.proposed = proposed
+        self.conflict_taken_by = conflict_taken_by
+        self.suffix_suggestion = suffix_suggestion or proposed
+        self.ai_suggested = ai_suggested
+        # 输入框初值：冲突态时预填 suffix_suggestion（让用户能直接 OK）
+        self._initial_value = self.suffix_suggestion if conflict_taken_by else self.proposed
 
     def compose(self) -> ComposeResult:
+        body_key = "hotkey.ai_suggested_body" if self.ai_suggested else "hotkey.body"
         with Vertical(id="hotkey-modal"):
             yield Static(_t("hotkey.title"), id="hotkey-title")
-            yield Static(_t("hotkey.body", title=self.script_title, count=self.use_count), id="hotkey-desc")
-            yield Static(_t("hotkey.suggest", suggested=self.proposed))
-            yield Input(value=self.proposed, id="hotkey-input", placeholder=_t("hotkey.placeholder"))
-            with Horizontal(id="hotkey-buttons"):
-                yield Button(_t("hotkey.ok"), id="hk-ok", variant="success")
-                yield Button(_t("hotkey.skip"), id="hk-skip")
-                yield Button(_t("hotkey.later"), id="hk-later")
+            yield Static(
+                _t(body_key, title=self.script_title, count=self.use_count),
+                id="hotkey-desc",
+            )
+            if self.conflict_taken_by:
+                taken_title = getattr(self.conflict_taken_by, "title", "?")
+                yield Static(
+                    _t(
+                        "hotkey.conflict_taken",
+                        hk=self.proposed,
+                        title=taken_title,
+                    ),
+                    id="hotkey-suggest",
+                )
+                if self.suffix_suggestion and self.suffix_suggestion != self.proposed:
+                    yield Static(
+                        _t("hotkey.suggest_suffix", hk=self.suffix_suggestion),
+                        id="hotkey-suggest-suffix",
+                    )
+                yield Input(
+                    value=self._initial_value,
+                    id="hotkey-input",
+                    placeholder=_t("hotkey.placeholder"),
+                )
+                yield Static("", id="hotkey-toast")
+                with Horizontal(id="hotkey-buttons"):
+                    yield Button(_t("hotkey.action_overwrite"), id="hk-ok", variant="success")
+                    yield Button(_t("hotkey.action_change"), id="hk-change")
+                    yield Button(_t("hotkey.skip"), id="hk-skip")
+            else:
+                yield Static(
+                    _t("hotkey.suggest", suggested=self.proposed), id="hotkey-suggest"
+                )
+                yield Input(
+                    value=self._initial_value,
+                    id="hotkey-input",
+                    placeholder=_t("hotkey.placeholder"),
+                )
+                with Horizontal(id="hotkey-buttons"):
+                    yield Button(_t("hotkey.ok"), id="hk-ok", variant="success")
+                    yield Button(_t("hotkey.skip"), id="hk-skip")
+                    yield Button(_t("hotkey.later"), id="hk-later")
 
     def on_mount(self) -> None:
         self.query_one("#hotkey-input", Input).focus()
+
+    def on_input_changed(self, event: Input.Changed) -> None:
+        """输入改变时实时 probe，给冲突提示（不挡用户继续输入）。"""
+        if not self.conflict_taken_by:
+            return
+        from Memory.script import probe_hotkey  # 懒加载避免循环
+        v = event.value.strip()
+        taken = probe_hotkey(v) if v else None
+        toast = self.query_one("#hotkey-toast", Static)
+        if taken and getattr(taken, "script_id", "?") != getattr(
+            self.conflict_taken_by, "script_id", "?"
+        ):
+            toast.update(_t("hotkey.conflict_taken", hk=v, title=taken.title))
+        else:
+            toast.update("")
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
         self._ok()
@@ -88,10 +168,16 @@ class HotkeyModal(ModalScreen[Optional[str]]):
         bid = event.button.id
         if bid == "hk-ok":
             self._ok()
+        elif bid == "hk-change":
+            # "换一个"：清空输入框，让用户重输
+            inp = self.query_one("#hotkey-input", Input)
+            inp.value = ""
+            inp.focus()
+            self.query_one("#hotkey-toast", Static).update("")
         elif bid == "hk-skip":
-            self.dismiss("")      # 跳过本条，下次启动还会问
+            self.dismiss("")
         elif bid == "hk-later":
-            self.dismiss(None)    # 中止本次会话
+            self.dismiss(None)
 
     def _ok(self) -> None:
         v = self.query_one("#hotkey-input", Input).value.strip()
@@ -101,9 +187,6 @@ class HotkeyModal(ModalScreen[Optional[str]]):
         self.dismiss(None)
 
 
-
-
-# ======================== 欢迎弹窗 ========================
 
 
 class WelcomeModal(ModalScreen[None]):
@@ -259,105 +342,6 @@ class ScriptsBrowserScreen(ModalScreen):
                 f"{fav}{s.title}{hotkey}  "
                 + _t("browser.line", n=s.use_count, last=last)
             )
-            lv.append(ListItem(Label(label)))
-        if self.scripts:
-            lv.index = self.selected_idx
-
-    def on_list_view_highlighted(self, event) -> None:
-        lv = self.query_one("#browser-list", ListView)
-        if lv.index is not None and 0 <= lv.index < len(self.scripts):
-            self.selected_idx = lv.index
-
-    def on_list_view_selected(self, event) -> None:
-        self._select_current()
-
-    def _select_current(self) -> None:
-        if not self.scripts:
-            self.dismiss()
-            return
-        s = self.scripts[self.selected_idx]
-        from Agent.main import ScriptResult
-        result = ScriptResult(
-            title=s.title,
-            code=s.code,
-            prompt=s.prompt,
-            description=_t("browser.desc", n=s.use_count),
-            script_id=s.script_id,
-            hotkey=s.hotkey,
-            favorited=s.favorited,
-            use_count=s.use_count,
-        )
-        self.dismiss(result)
-
-    def _refresh_from_db(self) -> None:
-        from Memory.script import get_all
-        self.scripts = get_all()
-        self.selected_idx = min(self.selected_idx, max(0, len(self.scripts) - 1))
-        self._refresh_list()
-
-    def action_delete(self) -> None:
-        if not self.scripts:
-            return
-        s = self.scripts[self.selected_idx]
-
-        def _on_confirm(yes: bool | None) -> None:
-            if yes:
-                try:
-                    from Memory.script import remove
-                    remove(s.script_id)
-                    self.notify(_t("browser.deleted", title=s.title), timeout=2)
-                    self._refresh_from_db()
-                except Exception as e:
-                    self.notify(_t("browser.delete_fail", err=e), severity="error", timeout=3)
-            else:
-                self.notify(_t("browser.delete_cancel"), timeout=1)
-
-        self.app.push_screen(ConfirmScreen(_t("browser.delete_confirm", title=s.title)), _on_confirm)
-
-    def action_favorite(self) -> None:
-        if not self.scripts:
-            return
-        s = self.scripts[self.selected_idx]
-        from Memory.script import toggle_favorite
-        new = toggle_favorite(s.script_id)
-        if new is None:
-            self.notify(_t("browser.fav_fail"), severity="error", timeout=2)
-            return
-        star = _t("browser.fav_star_on") if new else _t("browser.fav_star_off")
-        self.notify(_t("browser.fav_done", star=star, title=s.title), timeout=1)
-        self._refresh_from_db()
-
-    def action_hotkey(self) -> None:
-        if not self.scripts:
-            return
-        s = self.scripts[self.selected_idx]
-        from Memory.script import propose_hotkey, get_by_hotkey
-        proposed = s.hotkey or propose_hotkey(s.title) or s.title[:2]
-
-        def _on_hotkey(result: str | None) -> None:
-            if result is None:
-                return  # 取消
-            if result == "":
-                # 清除
-                from Memory.script import set_hotkey
-                set_hotkey(s.script_id, "")
-                self.notify(_t("browser.hk_cleared", title=s.title), timeout=2)
-            else:
-                # 检查冲突
-                existing = get_by_hotkey(result)
-                if existing and existing.script_id != s.script_id:
-                    self.notify(
-                        _t("browser.hk_taken", hk=result, title=existing.title),
-                        severity="warning", timeout=3,
-                    )
-                    return
-                from Memory.script import set_hotkey
-                set_hotkey(s.script_id, result)
-                self.notify(_t("browser.hk_set", title=s.title, hk=result), timeout=2)
-            self._refresh_from_db()
-
-        self.app.push_screen(HotkeyModal(s.title, s.use_count, proposed), _on_hotkey)
-
 
 
 class ConfirmScreen(ModalScreen[bool]):
@@ -434,7 +418,3 @@ class StatusBar(Static):
     def refresh_text(self) -> None:
         text = f"[{self.phase_text:>7}] │ {self.agent_text:<14} │ {self.scripts_text}"
         self.update(text)
-
-
-# ======================== 主 App ========================
-

@@ -54,6 +54,7 @@ class Script:
     hotkey: str = ""
     favorited: bool = False
     last_used_at: str = ""
+    suggested_hotkey: str = ""  # AI 在生成脚本时提议的快捷键；空 = 无建议或老数据
 
 
 def _script_doc(script: Script) -> Document:
@@ -85,6 +86,7 @@ def _record_to_script(record: dict) -> Script:
         hotkey=meta.get("hotkey") or "",
         favorited=bool(meta.get("favorited")),
         last_used_at=meta.get("last_used_at") or "",
+        suggested_hotkey=meta.get("suggested_hotkey") or "",
     )
 
 
@@ -156,11 +158,27 @@ def get_by_hotkey(hotkey: str) -> Script | None:
 
 
 def get_hotkey_candidates(threshold: int = 3, limit: int = 9) -> list[Script]:
-    """获取需要建议快捷键的脚本：use_count >= threshold 且没设过快捷键。"""
+    """获取需要建议快捷键的脚本：use_count >= threshold 且没设过快捷键。
+
+    按"是否有 AI 建议"排序：有 AI 建议的优先（语义最准），再用 use_count 排序。
+    """
     candidates = [
         s for s in get_all()
         if s.use_count >= threshold and not s.hotkey
     ]
+    candidates.sort(
+        key=lambda s: (not bool(s.suggested_hotkey), -s.use_count)
+    )
+    return candidates[:limit]
+
+
+def get_suggested_hotkey_pending(threshold: int = 3, limit: int = 9) -> list[Script]:
+    """只返回"AI 给了建议但用户尚未注册"的脚本——prompt 阈值弹窗用。"""
+    candidates = [
+        s for s in get_all()
+        if s.use_count >= threshold and not s.hotkey and s.suggested_hotkey
+    ]
+    candidates.sort(key=lambda s: -s.use_count)
     return candidates[:limit]
 
 
@@ -249,11 +267,14 @@ def get_related(query: str) -> list[Script]:
 
 # ======================== 写 ========================
 
-def save(title: str, code: str, prompt: str = "") -> Script:
+def save(title: str, code: str, prompt: str = "", suggested_hotkey: str = "") -> Script:
     """保存一个新脚本，返回 Script 对象。
 
     embed 模型不可用时不会抛出 — 仍写入元数据以便后续检索/编辑，
     只是 embedding 不会落盘。
+
+    suggested_hotkey：AI 在生成脚本时建议的快捷键（用户在 _ask_hotkeys 阈值
+    弹窗时优先使用）。空串 = 无建议（老调用点 / seed 脚本）。
     """
     script = Script(
         script_id=uuid.uuid4().hex,
@@ -261,6 +282,7 @@ def save(title: str, code: str, prompt: str = "") -> Script:
         code=code,
         prompt=prompt,
         created_at=datetime.now().isoformat(),
+        suggested_hotkey=suggested_hotkey,
     )
     vdb = _collection()
     try:
@@ -308,6 +330,7 @@ def _meta_from_script(script: Script) -> dict:
         "hotkey": script.hotkey,
         "favorited": script.favorited,
         "last_used_at": script.last_used_at,
+        "suggested_hotkey": script.suggested_hotkey,
     }
 
 
@@ -387,10 +410,32 @@ def propose_hotkey(title: str, max_len: int = 4, compact: bool = False) -> str:
     return cleaned[:max_len]
 
 
+def probe_hotkey(hotkey: str) -> Script | None:
+    """检查 hotkey 是否已被占用（只查、不写）。返回占用者 Script，空键返回 None。"""
+    hk = re.sub(r"\s+", "", (hotkey or "").lower())[:8]
+    if not hk:
+        return None
+    return get_by_hotkey(hk)
+
+
 def set_hotkey(script_id: str, hotkey: str) -> bool:
-    """设置脚本的快捷键。空字符串或 None 视为清除。"""
+    """设置脚本的快捷键。空字符串或 None 视为清除。
+
+    直接写库，不做冲突检查——调用方应先 probe_hotkey 判断（典型流程：
+    probe → 用户确认覆盖 / 换键 → set_hotkey）。
+    """
     hk = re.sub(r"\s+", "", (hotkey or "").lower())[:8]
     return _patch_metadata(script_id, {"hotkey": hk})
+
+
+def suggest_suffix_hotkey(base: str) -> str | None:
+    """base 被占时，返回 base2 / base3 / ... 中第一个未占用的（最多试 9）。全占用返回 None。"""
+    hk = re.sub(r"\s+", "", (base or "").lower())[:6]  # 留位置给 1 位数字后缀
+    for i in range(2, 11):
+        candidate = f"{hk}{i}"
+        if get_by_hotkey(candidate) is None:
+            return candidate
+    return None
 
 
 def toggle_favorite(script_id: str) -> bool | None:

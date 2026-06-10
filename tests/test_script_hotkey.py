@@ -199,6 +199,85 @@ def test_script_dataclass_new_fields():
     assert s.hotkey == "hk"
     assert s.favorited is True
     assert s.last_used_at == "2026-01-01"
+    # 新字段 suggested_hotkey
+    assert s.suggested_hotkey == ""  # 默认空
+
+
+def test_save_persists_suggested_hotkey(tmp_data_dir):
+    """save 接受 suggested_hotkey 并写进 metadata；读回时还原。"""
+    from Memory.script import save, get
+    s = save("foo", "print(1)", prompt="x", suggested_hotkey="foo")
+    assert s.suggested_hotkey == "foo"
+    loaded = get(s.script_id)
+    assert loaded is not None
+    assert loaded.suggested_hotkey == "foo"
+
+
+def test_probe_hotkey_returns_occupant(tmp_data_dir):
+    """probe_hotkey 返回占用者 Script（不写），空键返回 None。"""
+    from Memory.script import save, probe_hotkey, set_hotkey
+    s = save("foo", "x")
+    set_hotkey(s.script_id, "xy")
+    assert probe_hotkey("xy").script_id == s.script_id
+    assert probe_hotkey("XY").script_id == s.script_id  # 大小写不敏感
+    assert probe_hotkey("zz") is None
+    assert probe_hotkey("") is None
+
+
+def test_set_hotkey_overwrites_silently(tmp_data_dir):
+    """set_hotkey 直接写，不做冲突检查（旧行为：modal 已处理冲突）。"""
+    from Memory.script import save, set_hotkey, get
+    a = save("A", "x")
+    b = save("B", "y")
+    set_hotkey(a.script_id, "xy")
+    set_hotkey(b.script_id, "xy")  # silent 覆盖：b 拿到 xy，a 不动（chroma 没有"同字段清空"语义）
+    assert get(b.script_id).hotkey == "xy"
+    assert get(a.script_id).hotkey == "xy"  # a 没被清（这是 _patch_metadata 的 get→改→upsert 行为）
+
+
+def test_suggest_suffix_hotkey(tmp_data_dir):
+    """suggest_suffix_hotkey 返回第一个未占用的 base+数字。"""
+    from Memory.script import save, set_hotkey, suggest_suffix_hotkey
+    a = save("A", "x")
+    set_hotkey(a.script_id, "xy")
+    assert suggest_suffix_hotkey("xy") == "xy2"
+    set_hotkey(save("B", "y").script_id, "xy2")
+    assert suggest_suffix_hotkey("xy") == "xy3"
+    # base 太长（>6 字符）时截断成 6 字符再后缀
+    assert suggest_suffix_hotkey("abcdefgh") == "abcdef2"
+
+
+def test_get_suggested_hotkey_pending(tmp_data_dir):
+    """只返回 use_count>=阈值 + 有 AI 建议 + 无 hotkey 的脚本。"""
+    from Memory.script import save, increment_use, get_suggested_hotkey_pending
+    s_no_ai = save("no_ai", "x")
+    for _ in range(3):  # use_count=3，到阈值
+        increment_use(s_no_ai.script_id)
+    s_ai = save("ai", "y", suggested_hotkey="ai")
+    for _ in range(3):  # use_count=3，到阈值
+        increment_use(s_ai.script_id)
+    s_ai_low = save("ai_low", "z", suggested_hotkey="low")
+    increment_use(s_ai_low.script_id)  # use_count=1，不够
+
+    pending = get_suggested_hotkey_pending(threshold=3)
+    ids = {s.script_id for s in pending}
+    assert s_ai.script_id in ids
+    assert s_no_ai.script_id not in ids  # 无 AI 建议
+    assert s_ai_low.script_id not in ids  # use_count 不够
+
+
+def test_get_hotkey_candidates_ai_priority(tmp_data_dir):
+    """get_hotkey_candidates 优先返回有 AI 建议的脚本。"""
+    from Memory.script import save, increment_use, get_hotkey_candidates
+    a = save("ai_priority", "x", suggested_hotkey="ap")
+    for _ in range(5):
+        increment_use(a.script_id)  # use_count=5
+    b = save("no_ai_high", "y")
+    for _ in range(10):
+        increment_use(b.script_id)  # use_count=10 更高但无 AI 建议
+    cands = get_hotkey_candidates(threshold=3)
+    # AI 建议的 a 排第一
+    assert cands[0].script_id == a.script_id
 
 
 
