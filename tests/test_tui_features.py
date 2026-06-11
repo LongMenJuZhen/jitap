@@ -390,11 +390,49 @@ def test_confirm_selection_no_autorun_when_not_top(tmp_data_dir):
             # 我们期望的是常规 REVIEW 路径（进 _confirm_selection 的 else 分支）。
             async def _boom(*a, **kw): raise RuntimeError("should not call AI")
             app._generate_new_script = _boom  # type: ignore[assignment]
-            app._confirm_selection()
+            # Tab 才是"进 REVIEW"语义（按规约：Tab=review, Enter=直接 run）。
+            app._confirm_selection(tab=True)
             await pilot.pause()
             # 应该选中 s1，进 REVIEW，但 不会被 _action_run 调用
             assert app.phase is Phase.REVIEW
             assert app.selected_script.script_id == s1.script_id
+
+    asyncio.run(_run())
+
+
+def test_confirm_selection_enter_runs_history_script(tmp_data_dir, fake_chroma):
+    """历史脚本在候选栏按 Enter（_confirm_selection tab=False）= 直接 run（合并保存）。
+
+    锁住规约：Tab=REVIEW, Enter=run。
+    """
+    from Memory.script import clear, save, _patch_metadata
+    clear()
+    s1 = save("选中的脚本", "print('s1')", prompt="x")
+    _patch_metadata(s1.script_id, {"hotkey": "a键"})
+
+    from Agent.main import ScriptResult
+    from TUI.main import JitapApp, Phase
+
+    app = JitapApp()
+
+    async def _run():
+        async with app.run_test() as pilot:
+            await pilot.pause()
+            app.candidates = [
+                ScriptResult(
+                    title="选中的脚本", code="print('s1')", prompt="x",
+                    description="", script_id=s1.script_id, hotkey="a键",
+                ),
+            ]
+            app.show_candidates = True
+            app._last_query = "不匹配"  # 不命中 hotkey，禁用 autorun
+            lv = app.query_one("#candidate-list")
+            lv.index = 1  # candidates[0] 对应 idx=1
+            await pilot.pause()
+            app._confirm_selection(tab=False)  # Enter
+            await pilot.pause()
+            assert app.selected_script.script_id == s1.script_id
+            assert app.phase is Phase.EXEC  # 直接进 EXEC，不进 REVIEW
 
     asyncio.run(_run())
 
