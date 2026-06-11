@@ -327,7 +327,7 @@ class JitapApp(App):
             pass
 
     def on_mount(self) -> None:
-        """App 启动后：根据 cfg.ui_language 切换语言，后台预热 agent，seed 脚本，弹 hotkey 建议。"""
+        """App 启动后：根据 cfg.ui_language 切换语言，后台预热 agent，seed 脚本，弹 hotkey 建议。textual启动时自动调用"""
 
         try:
             from Memory.settings import get_config
@@ -785,6 +785,7 @@ class JitapApp(App):
 
     async def _run_command(self, cmd: str) -> None:
         """执行斜杠命令。形如 /list /find xxx /clear /help。"""
+        self.log(f"[TUI] _run_command: {cmd!r}")
         parts = cmd[1:].split(maxsplit=1)
         name = parts[0].lower() if parts else ""
         arg = parts[1].strip() if len(parts) > 1 else ""
@@ -1316,20 +1317,25 @@ class JitapApp(App):
             self._to_input()
             return
 
+        self.log(f"[TUI] _generate_new_script start: {query!r}")
         self.phase = Phase.REVIEW
         self.query_one("#code-content", Static).update("")
         self.notify(_t("ai.generating"), timeout=3)
 
         buffer = ""
+        agent = self._get_agent()
+        self.log(f"[TUI] agent ready={agent is not None} model={getattr(agent, 'model', '?')}")
         try:
-            async for chunk in self._get_agent().generate_script(query):
+            async for chunk in agent.generate_script(query):
                 buffer += chunk
                 # 过滤掉内部控制标签（包括 __SUGGESTED_HOTKEY__）
                 if chunk.startswith("__") and "__" in chunk[2:]:
+                    self.log(f"[TUI] skip control tag: {chunk!r}")
                     continue
                 self._stream_code(buffer)
                 await asyncio.sleep(0)
         except Exception as e:
+            self.log(f"[TUI] _generate_new_script FAILED: {type(e).__name__}: {e}")
             self.notify(_t("ai.fail", err=e), severity="error", timeout=5)
             self._to_input()
             return

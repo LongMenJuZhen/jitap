@@ -7,10 +7,13 @@ Agent 模块 — 调用 LLM 生成脚本。
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import AsyncIterator
 from anthropic import Anthropic
 from i18n import t as _t
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass
@@ -90,6 +93,10 @@ class Agent:
         system = self._build_system_prompt(lib_context)
         user = self._build_user_prompt(prompt)
 
+        logger.debug(
+            "[Agent.generate] start model=%s base_url=%s max_tokens=%d lib_ctx_len=%d",
+            self.model, self.base_url, max_tokens, len(lib_context),
+        )
         response = self.client.messages.create(
             model=self.model,
             max_tokens=max_tokens,
@@ -101,7 +108,7 @@ class Agent:
 
         code = response.content[0].text
         title = self._extract_title(code, prompt)
-
+        logger.debug("[Agent.generate] ok code_len=%d title=%r", len(code), title)
         return ScriptResult(
             title=title,
             code=code,
@@ -113,6 +120,10 @@ class Agent:
         system = self._build_system_prompt(lib_context)
         user = self._build_user_prompt(prompt)
 
+        logger.debug(
+            "[Agent.generate_stream] start model=%s base_url=%s",
+            self.model, self.base_url,
+        )
         with self.client.messages.stream(
             model=self.model,
             max_tokens=max_tokens,
@@ -123,6 +134,7 @@ class Agent:
         ) as stream:
             for text in stream.text_stream:
                 yield text
+            logger.debug("[Agent.generate_stream] done")
 
     def _extract_title(self, code: str, prompt: str) -> str:
         """从代码中提取标题。"""
@@ -202,6 +214,10 @@ class Agent:
             kwargs["thinking"] = {"type": "enabled", "budget_tokens": 2048}
             kwargs["max_tokens"] = 4096 + 2048
 
+        logger.debug(
+            "[Agent.generate_script] start model=%s use_thinking=%s top_k=%d",
+            self.model, use_thinking, top_k,
+        )
         with self.client.messages.stream(**kwargs) as stream:
             for event in stream:
                 if hasattr(event, "type"):
