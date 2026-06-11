@@ -13,6 +13,7 @@ MESSAGES = {
 
     # ===== 输入框 placeholder / 提示 =====
     "input.placeholder": "输入你想让 AI 帮你做的事，敲几个首字母可调用历史脚本...",
+    "input.hint_enter": "按 ↑ 或 Tab 选候选项（Tab 进 REVIEW，Enter 直接执行）",
 
     # ===== 通用操作 =====
     "common.cancel": "已取消",
@@ -287,6 +288,27 @@ MESSAGES = {
 
     # ===== Round 2: command / keybinding help =====
     "cmd.help.line": "  {cmd}  {desc}",
+    "cmd.help.list":      "浏览全部脚本",
+    "cmd.help.find":      "按标题或 hotkey 查找脚本",
+    "cmd.help.recent":    "最近用过的脚本",
+    "cmd.help.favorites": "查看收藏的脚本",
+    "cmd.help.top":       "最常用的脚本",
+    "cmd.help.stats":     "脚本库统计信息",
+    "cmd.help.run":       "用 hotkey 直接跑一条脚本",
+    "cmd.help.delete":    "按名字/快捷键删除脚本",
+    "cmd.help.untag":     "清掉脚本的快捷键",
+    "cmd.help.dup":       "复制一个脚本（标题加「(副本)」）",
+    "cmd.help.rename":    "重命名当前选中的脚本",
+    "cmd.help.clean":     "清空执行日志",
+    "cmd.help.docs":      "读 README 头部",
+    "cmd.help.clear":     "清空所有脚本（危险）",
+    "cmd.help.seed":      "重新注入预制脚本",
+    "cmd.help.history":   "最近执行记录",
+    "cmd.help.version":   "显示版本",
+    "cmd.help.about":     "关于 jitap",
+    "cmd.help.theme":     "切换主题",
+    "cmd.help.diag":      "运行环境诊断",
+    "cmd.help.help":      "显示本帮助",
     "help.title": "🛠  jitap 快捷键",
     "help.global": "全局：",
     "help.exit": "Ctrl+Q  退出整个程序",

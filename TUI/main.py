@@ -117,6 +117,32 @@ class JitapApp(App):
     # 我们要的是"Ctrl+C 两次确认"——把所有键盘 binding 关掉，统一走 on_key。
     BINDINGS: list = []
 
+    # 斜杠命令候选数据源：候选栏在 INPUT 阶段打 / 后用这个填充。
+    # (主名, [别名], 描述 i18n key)。描述 key 缺失时降级显示主名。
+    _COMMANDS: list[tuple[str, tuple[str, ...], str]] = [
+        ("/list",     ("ls", "l"),          "cmd.help.list"),
+        ("/find",     ("search",),          "cmd.help.find"),
+        ("/recent",   (),                   "cmd.help.recent"),
+        ("/favorites",("fav", "f", "bm"),   "cmd.help.favorites"),
+        ("/top",      (),                   "cmd.help.top"),
+        ("/stats",    (),                   "cmd.help.stats"),
+        ("/run",      (),                   "cmd.help.run"),
+        ("/delete",   ("del",),             "cmd.help.delete"),
+        ("/untag",    ("unmark",),          "cmd.help.untag"),
+        ("/dup",      ("duplicate", "copy"),"cmd.help.dup"),
+        ("/rename",   (),                   "cmd.help.rename"),
+        ("/clean",    (),                   "cmd.help.clean"),
+        ("/docs",     (),                   "cmd.help.docs"),
+        ("/clear",    ("c",),               "cmd.help.clear"),
+        ("/seed",     (),                   "cmd.help.seed"),
+        ("/history",  ("log",),             "cmd.help.history"),
+        ("/version",  ("v",),               "cmd.help.version"),
+        ("/about",    ("info",),            "cmd.help.about"),
+        ("/theme",    (),                   "cmd.help.theme"),
+        ("/diag",     ("diagnose", "check"),"cmd.help.diag"),
+        ("/help",     ("?", "h"),           "cmd.help.help"),
+    ]
+
     CSS = """
     Screen { align: center middle; }
 
@@ -230,6 +256,8 @@ class JitapApp(App):
     phase: reactive[Phase] = reactive(Phase.INPUT)
     query: reactive[str] = reactive("")
     candidates: reactive[list[ScriptResult]] = reactive([])
+    # 命令候选：/ 开头时填这个；与 candidates 互斥（同一时刻只有一个非空）。
+    command_candidates: reactive[list[str]] = reactive([])
     show_candidates: reactive[bool] = reactive(False)
     code_folded: reactive[bool] = reactive(False)
 
@@ -629,31 +657,62 @@ class JitapApp(App):
         self._query_timer = self.set_timer(0.15, lambda: self._do_search(query))
 
     def _do_search(self, query: str) -> None:
-        """实际执行搜索（防抖后被调）。"""
-        if not query.strip():
+        """实际执行搜索（防抖后被调）。/ 开头走命令候选；否则走脚本候选。"""
+        q = (query or "").strip()
+        if not q:
             self.candidates = []
+            self.command_candidates = []
             self.show_candidates = False
+            return
+        if q.startswith("/"):
+            self._do_command_search(q)
             return
         if not self._agent_ready:
             # agent 还没准备好，先空着
             return
         try:
-            self.candidates = self._get_agent().search_history(query)
+            self.command_candidates = []
+            self.candidates = self._get_agent().search_history(q)
             self.show_candidates = True
         except Exception as e:
             self.notify(_t("search.fail", err=e), severity="warning", timeout=3)
             self.candidates = []
             self.show_candidates = False
 
+    def _do_command_search(self, q: str) -> None:
+        """按 / 后的前缀匹配命令 + 别名。"""
+        # q 形如 "/li" 或 "/" — 抽出"剩余前缀"用来匹配主名/别名。
+        prefix = q[1:].lower()
+        hits: list[str] = []
+        for primary, aliases, _desc_key in self._COMMANDS:
+            all_names = (primary[1:],) + tuple(a.lstrip("/") for a in aliases)
+            if any(n.startswith(prefix) for n in all_names):
+                hits.append(primary)
+        self.candidates = []
+        self.command_candidates = hits
+        self.show_candidates = True
+
     def watch_candidates(self, candidates: list[ScriptResult]) -> None:
+        # 命令候选走自己的 watch；脚本候选才在这里渲染。
+        if self.command_candidates:
+            return
+        self._render_script_candidates(candidates)
+
+    def watch_command_candidates(self, cmds: list[str]) -> None:
+        # 脚本候选走 watch_candidates；只有命令分支才在这里渲染。
+        if not cmds:
+            # 没有命令候选时不要清空 — 脚本候选可能正在显示。
+            return
+        self._render_command_candidates(cmds)
+
+    def _render_script_candidates(self, candidates: list[ScriptResult]) -> None:
         list_view = self.query_one("#candidate-list", ListView)
         list_view.clear()
         # 顺序：顶部 AI 写新 (index=0)，下面按相关度从高到低排候选。
-        # 默认光标停在 AI 写新 — 用户按 ↓ 一次选最相关。
+        # 用户在输入框按 ↑/Tab → 焦点落到"最下面"（index=last），即推荐度最高的脚本。
         list_view.append(ListItem(Label(_t("candidate.ai_new"))))
         for script in candidates[:5]:
             hotkey_badge = f" 🔖[b]{script.hotkey}[/b]" if script.hotkey else ""
-            # 标签优先级：收藏 > 热门 (use_count>=3) > 普通
             if script.favorited:
                 tag = "⭐"
             elif script.use_count >= 3:
@@ -663,10 +722,45 @@ class JitapApp(App):
             label = f"{tag} {script.title}{hotkey_badge}  │  {script.description[:35]}"
             list_view.append(ListItem(Label(label)))
         if list_view.children:
+            # 默认光标停在 index=0（AI 写新），符合"按 ↑/Tab 跳到最下"的方向。
             list_view.index = 0
+
+    def _render_command_candidates(self, cmds: list[str]) -> None:
+        list_view = self.query_one("#candidate-list", ListView)
+        list_view.clear()
+        for cmd in cmds:
+            desc = self._command_desc(cmd)
+            label = f"[b]{cmd}[/b]  │  {desc}"
+            list_view.append(ListItem(Label(label)))
+        if list_view.children:
+            list_view.index = 0  # 第一个 = 输入框 / 后最直接匹配
+
+    @staticmethod
+    def _command_desc(cmd: str) -> str:
+        """命令 → 描述（i18n 缺 key 时降级显示主名，避免崩溃）。"""
+        primary = cmd.split()[0]  # 拿 "/find <词>" 这种带参命令的主名
+        for p, _aliases, key in JitapApp._COMMANDS:
+            if p == primary:
+                try:
+                    return _t(key)
+                except KeyError:
+                    return p
+        return primary
 
     def watch_show_candidates(self, show: bool) -> None:
         self.query_one("#candidate-list", ListView).set_class(not show, "hidden")
+
+    def _input_has_focus(self) -> bool:
+        try:
+            return self.focused is self.query_one("#command-input", Input)
+        except Exception:
+            return False
+
+    def _list_has_focus(self) -> bool:
+        try:
+            return self.focused is self.query_one("#candidate-list", ListView)
+        except Exception:
+            return False
 
     # ======================== 渲染 ========================
 
@@ -704,16 +798,26 @@ class JitapApp(App):
         self._exit_confirm = False
 
     def on_input_submitted(self, event: Input.Submitted) -> None:
-        """输入框按 Enter：斜杠命令（/xxx）走命令处理，否则当作查询/AI 写新。"""
+        """输入框按 Enter。
+
+        规约（按用户拍板 2026-06-11）：
+        - / 开头：跑那条命令，清空输入。
+        - 非 / 开头：不直接做任何事 — 候选栏才是 Enter 的归宿；
+          若用户不选候选就回车，提示用 ↑/Tab。
+        """
         text = (event.value or "").strip()
         if not text:
             return
         if text.startswith("/"):
-            _schedule(self._run_command(text))
+            self._last_query = ""
             self.query = ""
+            _schedule(self._run_command(text))
             event.stop()
             return
-        # 非斜杠：当作查询（_action_run / candidate selection 走 on_key 的 Enter）
+        # 非 / 路径：notify 引导用户用 ↑/Tab。允许 _confirm_selection 拦截，
+        # 但不主动触发 AI 写脚本（避免"想搜历史结果回车却把 query 喂给 LLM"）。
+        self.notify(_t("input.hint_enter"), timeout=2)
+        event.stop()
 
     def on_key(self, event) -> None:
         # 帮助
@@ -739,21 +843,45 @@ class JitapApp(App):
             return
 
         if self.phase is Phase.INPUT:
+            list_view = self.query_one("#candidate-list", ListView)
             if not self.show_candidates:
                 return
-            list_view = self.query_one("#candidate-list", ListView)
-            if event.key == "up":
-                list_view.action_cursor_up()
+            # 在 Input 焦点上：↑ / Tab / Down 把焦点送到候选栏"最下面"那条
+            # （即推荐度最高——脚本候选 index=last；命令候选 index=last）。
+            if event.key in ("up", "tab", "down") and self._input_has_focus():
+                if not list_view.children:
+                    return
+                list_view.index = len(list_view.children) - 1
+                list_view.focus()
                 event.stop()
-            elif event.key == "down":
-                list_view.action_cursor_down()
-                event.stop()
-            elif event.key == "enter":
-                self._confirm_selection()
-                event.stop()
-            elif event.key == "escape":
-                self._to_input()
-                event.stop()
+                return
+            # 在候选栏焦点上：up/down 由 ListView 自身处理方向；
+            # enter / tab 走 _confirm_selection；可打印字符追加到输入框。
+            if self._list_has_focus():
+                if event.key == "enter":
+                    self._confirm_selection()
+                    event.stop()
+                    return
+                if event.key == "tab":
+                    self._confirm_selection(tab=True)
+                    event.stop()
+                    return
+                if event.key == "escape":
+                    self._to_input()
+                    event.stop()
+                    return
+                # 可打印字符（单字符非控制）→ 追加到输入框，焦点送回。
+                # 这样候选栏选中时仍能继续打字微调查询。
+                ch = event.key
+                if len(ch) == 1 and ch.isprintable() and ch not in (" ", "\t"):
+                    inp = self.query_one("#command-input", Input)
+                    inp.value = inp.value + ch
+                    inp.cursor_position = len(inp.value)
+                    inp.focus()
+                    event.stop()
+                    return
+                # 其它（方向键、PageUp/Down 等）不 stop，让 ListView 处理
+                return
             return
 
         if self.phase is Phase.REVIEW:
@@ -1281,19 +1409,36 @@ class JitapApp(App):
         except Exception as e:
             self.notify(_t("tab.fail", err=e), severity="warning", timeout=2)
 
-    def _confirm_selection(self) -> None:
+    def _confirm_selection(self, tab: bool = False) -> None:
+        """候选栏里按 Enter / Tab。
+
+        tab=False（Enter）：历史脚本 = 直接 run + 自动保存；AI 写新 = 调 AI；命令 = 跑命令。
+        tab=True（Tab）：   历史脚本 = 进 REVIEW；AI 写新 = 调 AI；命令 = 跑命令。
+        """
         list_view = cast(ListView, self.query_one("#candidate-list", ListView))
         idx = list_view.index
         if idx is None or idx < 0:
             return
 
-        # 列表顺序：index=0 = AI 写新，index=1..N = candidates（最相关在前）。
-        # Hotkey 一步到位：找到 hotkey 完全匹配的那条候选的 ListView 索引。
+        # 命令分支：/ 开头时填充 command_candidates
+        if self.command_candidates:
+            self._run_command_picked(self.command_candidates[idx])
+            return
+
+        # 脚本分支
         q = (self._last_query or "").strip()
-        if q and not q.startswith("/") and self.candidates:
+        if q.startswith("/"):
+            # 命令路径：候选栏若意外残留，回 INPUT
+            self.show_candidates = False
+            self.query = ""
+            return
+
+        # 列表顺序：index=0 = AI 写新，index=1..N = candidates（最相关在前）。
+        # Hotkey 一步到位：完全匹配 hotkey 的脚本直接 run（无视 tab/enter）。
+        if q and self.candidates:
             for i, c in enumerate(self.candidates):
                 if c.hotkey and c.hotkey.lower() == q.lower() and c.script_id:
-                    if idx == i + 1:  # +1 因为 index 0 被 AI 写新占了
+                    if idx == i + 1:
                         self.selected_script = c
                         self._render_code(self.selected_script)
                         self.phase = Phase.REVIEW
@@ -1305,14 +1450,31 @@ class JitapApp(App):
                     break
 
         if idx == 0:
+            # AI 写新：Tab / Enter 行为一致 — 调 AI 写完进 REVIEW
             asyncio.create_task(self._generate_new_script(self._last_query))
         else:
-            self.selected_script = self.candidates[idx - 1]
-            self._render_code(self.selected_script)
-            self.phase = Phase.REVIEW
+            sel = self.candidates[idx - 1]
+            if tab:
+                # Tab：进 REVIEW（可看 / edit / y 才执行）
+                self.selected_script = sel
+                self._render_code(self.selected_script)
+                self.phase = Phase.REVIEW
+            else:
+                # Enter：直接 run（_action_run 内部合并保存）
+                self.selected_script = sel
+                self._render_code(self.selected_script)
+                self.phase = Phase.EXEC
+                _schedule(self._action_run())
 
         self.show_candidates = False
         self.query = ""
+
+    def _run_command_picked(self, cmd: str) -> None:
+        """从候选栏选中某条命令，跑了它。"""
+        self.show_candidates = False
+        self.query = ""
+        self._last_query = ""
+        _schedule(self._run_command(cmd))
 
     async def _generate_new_script(self, query: str) -> None:
         if not query.strip():
@@ -1357,14 +1519,9 @@ class JitapApp(App):
             and line.strip()[:3] != "```"          # markdown 围栏
         )
 
-        self.selected_script = ScriptResult(
-            title=_t("ai.new_title", q=query[:20] + ('...' if len(query) > 20 else '')),
-            code=buffer,
-            description=_t("description.ai_new", query=query),
-            is_new=True,
-            suggested_hotkey=suggested_hotkey,
-        )
-        self._render_code(self.selected_script)
+        # AI 生成的脚本默认自动落库：run/edit/esc/再按 s 都不会丢。
+        # 落库失败时 _persist_new_script 内部降级回 is_new=True，让用户能 /save 重试。
+        self._persist_new_script(query, buffer, suggested_hotkey)
 
     # ======================== 按钮事件 ========================
 
@@ -1378,8 +1535,17 @@ class JitapApp(App):
             _schedule(self._action_save_to_history())
 
     async def _action_run(self) -> None:
-        """执行脚本，进入 EXEC 阶段，异步不阻塞 UI。"""
+        """执行脚本，进入 EXEC 阶段，异步不阻塞 UI。
+
+        合并 run + save：AI 生成的脚本（is_new=True）先落库再执行，
+        避免"执行但未保存"导致脚本丢失。
+        """
         if self.selected_script is None:
+            return
+
+        # 合并保存：is_new 时复用 _ensure_persisted 兜底；已落库（is_new=False）
+        # 走快路径，几乎零开销。落库失败时中止执行 — 没存进历史的脚本跑了也丢。
+        if self.selected_script.is_new and not await self._ensure_persisted():
             return
 
         self.phase = Phase.EXEC
@@ -1533,42 +1699,90 @@ class JitapApp(App):
         subprocess.Popen([editor, tmp_path], shell=False)
         self.notify(_t("edit.opened"), timeout=3)
 
-    async def _action_save_to_history(self) -> None:
-        """把当前 REVIEW 阶段的脚本保存到历史（如果是 AI 生成的）。"""
-        if self.selected_script is None or not self.selected_script.is_new:
-            self.notify(_t("save.already"), timeout=2)
-            return
+    def _persist_new_script(self, query: str, code: str, suggested_hotkey: str) -> None:
+        """把 AI 刚生成的脚本落库（默认行为：REVIEW 阶段不再让用户点保存）。
+
+        用 save() 返回的真实 Script 覆盖当前 selected_script，保证 script_id 、
+        is_new=False 等元数据一致；后续 _action_save_to_history 看到 is_new=False
+        会走 "已在历史中" 提示，不会重复写入。
+        """
         try:
             from Memory.script import save
-            # 去掉标题里"🤖 新脚本: "前缀（如果有）
-            title = self.selected_script.title
+            # 标题暂时用 raw query 去前缀；正式标题由 save 后 _extract_title 重算
+            title = query[:20] + ("..." if len(query) > 20 else "")
+            saved = save(
+                title=title or _t("common.unnamed"),
+                code=code,
+                prompt=query,
+                suggested_hotkey=suggested_hotkey,
+            )
+            # 用落库后的真实 title 覆盖（_extract_title 已跑过）
+            self._apply_saved_to_selection(saved, code, suggested_hotkey)
+        except Exception as e:
+            # 落库失败不阻塞用户：降级为 is_new=True，让用户按 s 或 run 时再试
+            self.log(f"[TUI] auto-save failed: {type(e).__name__}: {e}")
+            self.selected_script = ScriptResult(
+                title=_t("ai.new_title", q=query[:20] + ('...' if len(query) > 20 else '')),
+                code=code,
+                description=_t("description.ai_new", query=query),
+                is_new=True,
+                suggested_hotkey=suggested_hotkey,
+            )
+
+    def _apply_saved_to_selection(self, saved, code: str, suggested_hotkey: str) -> None:
+        """用 save() 返回的 Script 把 selected_script 同步成 "已持久化" 状态。"""
+        self.selected_script = ScriptResult(
+            title=saved.title,
+            code=code,
+            prompt=saved.prompt,
+            description=_t("description.use_count", n=saved.use_count),
+            script_id=saved.script_id,
+            hotkey=saved.hotkey,
+            favorited=saved.favorited,
+            use_count=saved.use_count,
+            suggested_hotkey=suggested_hotkey,
+            is_new=False,
+        )
+        self._render_code(self.selected_script)
+
+    async def _ensure_persisted(self) -> bool:
+        """确保当前 selected_script 已落库。返回 True=已持久化，False=仍 is_new（落库失败）。
+
+        run / save / 任何想"先保再干"的入口都走这里。已落库的脚本（is_new=False）
+        直接返回 True，零开销。
+        """
+        s = self.selected_script
+        if s is None or not s.is_new:
+            return s is not None
+        try:
+            from Memory.script import save
+            title = s.title
             for prefix in (_t("ai.title_prefix_new"), _t("ai.title_prefix_robot"), _t("ai.title_prefix_ai")):
                 if title.startswith(prefix):
                     title = title[len(prefix):].strip()
                     break
             saved = save(
                 title=title or _t("common.unnamed"),
-                code=self.selected_script.code,
-                prompt=self._last_query or self.selected_script.description,
-                suggested_hotkey=self.selected_script.suggested_hotkey,
+                code=s.code,
+                prompt=self._last_query or s.description,
+                suggested_hotkey=s.suggested_hotkey,
             )
-            # 同步选中的 ScriptResult，保留所有元数据
-            from Agent.main import ScriptResult as _SR
-            self.selected_script = _SR(
-                title=saved.title,
-                code=saved.code,
-                prompt=saved.prompt,
-                description=_t("description.use_count", n=saved.use_count),
-                script_id=saved.script_id,
-                hotkey=saved.hotkey,
-                favorited=saved.favorited,
-                use_count=saved.use_count,
-                is_new=False,
-            )
-            self._render_code(self.selected_script)
-            self.notify(_t("save.done", title=saved.title), timeout=3)
+            self._apply_saved_to_selection(saved, s.code, s.suggested_hotkey)
+            return True
         except Exception as e:
             self.notify(_t("save.fail", err=e), severity="error", timeout=3)
+            return False
+
+    async def _action_save_to_history(self) -> None:
+        """手动保存入口。AI 脚本默认已落库，这里通常只是 "已在历史中" 提示。"""
+        if self.selected_script is None or not self.selected_script.is_new:
+            self.notify(_t("save.already"), timeout=2)
+            return
+        # is_new=True 意味着自动保存失败（_persist_new_script 降级），再试一次
+        if await self._ensure_persisted():
+            self.notify(
+                _t("save.done", title=self.selected_script.title), timeout=3
+            )
 
     # ======================== 阶段切换 ========================
 

@@ -342,6 +342,7 @@ class ScriptsBrowserScreen(ModalScreen):
                 f"{fav}{s.title}{hotkey}  "
                 + _t("browser.line", n=s.use_count, last=last)
             )
+            lv.append(ListItem(Label(label)))
 
 
 class ConfirmScreen(ModalScreen[bool]):
