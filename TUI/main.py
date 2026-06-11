@@ -49,6 +49,7 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.reactive import reactive
 from textual.widgets import Button, Input, Label, ListItem, ListView, Static
 
+from Agent import ScriptResult
 # rich 的 Panel/Syntax 只在 _render_code 用 — 放到那里 lazy import，节省 30ms 启动
 
 # Agent 和 ScriptResult 改为 method 内 lazy import（避免启动时拉 anthropic）

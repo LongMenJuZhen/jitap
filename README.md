@@ -48,8 +48,6 @@ uv sync
 - macOS: `~/Library/Application Support/jitap/config.toml`
 - Windows: `%APPDATA%\jitap\jitap\config.toml`
 
-也可以用环境变量覆盖：`JITAP_LLM_API_KEY` / `JITAP_LLM_BASE_URL` / `JITAP_LLM_MODEL`。
-
 最少要设置 `[llm].api_key`，其他可保持默认。
 
 #### 用 Ollama（推荐本地）
