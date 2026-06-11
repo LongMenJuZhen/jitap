@@ -1342,19 +1342,20 @@ class JitapApp(App):
             self._to_input()
             return
 
-        # 清理 buffer 中的内部标签行（__LIB_CONTEXT__:/__THINKING__/__SUGGESTED_HOTKEY__:）
-        # 提取 suggested_hotkey（如果 AI 在末尾给了）
+        # 清理 buffer：
+        # 1. 提取 suggested_hotkey（如果 AI 在末尾给了）
+        # 2. 去掉内部控制标签行（__LIB_CONTEXT__ / __THINKING__ / __TEXT_START__）
+        # 3. 去掉 markdown ``` 围栏行（AI 有时输出 ```python ... ``` 包代码）
         suggested_hotkey = ""
         for line in buffer.splitlines():
             stripped = line.strip()
             if stripped.startswith("__SUGGESTED_HOTKEY__:"):
                 suggested_hotkey = stripped.split(":", 1)[1].strip()
-        for tag in ("__LIB_CONTEXT__:", "__THINKING__", "__THINKING_START__", "__TEXT_START__", "__SUGGESTED_HOTKEY__:"):
-            if tag in buffer:
-                buffer = chr(10).join(
-                    line for line in buffer.splitlines()
-                    if not line.startswith("__") or tag not in line
-                )
+        buffer = chr(10).join(
+            line for line in buffer.splitlines()
+            if not line.startswith("__")            # 内部控制标签
+            and line.strip()[:3] != "```"          # markdown 围栏
+        )
 
         self.selected_script = ScriptResult(
             title=_t("ai.new_title", q=query[:20] + ('...' if len(query) > 20 else '')),
