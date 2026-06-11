@@ -9,6 +9,7 @@ MESSAGES = {
     "agent.not_ready": "agent still loading, please wait",
     "ai.fail": "Generation failed: {err}",
     "ai.generating": "🤖 Generating script (first agent load may be slow)...",
+    "ai.empty": "AI returned no code (tool_use may have failed), please retry",
     "ai.new_title": "🤖 New script: {q}",
     "browser.delete.confirm": "Delete 「{title}」?",
     "browser.delete_fail": "Delete failed: {err}",

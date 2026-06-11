@@ -231,6 +231,7 @@ MESSAGES = {
     # ===== AI 生成 =====
     "ai.generating": "🤖 正在生成脚本（首次加载 agent 可能较慢）...",
     "ai.fail": "生成失败：{err}",
+    "ai.empty": "AI 没返回代码（可能 tool_use 失败），请重试",
     "ai.new_title": "🤖 新脚本: {q}",
 
     # ===== 保存 =====

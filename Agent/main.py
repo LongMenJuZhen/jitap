@@ -1,16 +1,22 @@
 """
 Agent 模块 — 调用 LLM 生成脚本。
 
-从 LibMemory 获取相关包的 README 作为上下文，
-构建提示词，让 AI 生成 Python 脚本。
+通过 Anthropic SDK 的 tool_use 强制结构化输出（title / code /
+suggested_hotkey / requirements），避免 TUI 端解析 AI 自由文本。
+流式仅用于 thinking；code 一次性 yield（脚本通常 ≤ 30s 生成，
+增量解析 partial JSON 的复杂度不值得）。
 """
 
 from __future__ import annotations
 
+import json
 import logging
+import re
 from dataclasses import dataclass
 from typing import AsyncIterator
+
 from anthropic import Anthropic
+from anthropic.types import Message
 from i18n import t as _t
 
 logger = logging.getLogger(__name__)
@@ -28,7 +34,57 @@ class ScriptResult:
     hotkey: str = ""
     favorited: bool = False
     use_count: int = 0
-    suggested_hotkey: str = ""  # AI 在生成脚本时建议的快捷键；空 = 无建议
+    suggested_hotkey: str = ""
+
+
+# 协议标签：Agent 与 TUI 的流式协议。所有"结构性"字段用单独标签
+# 一次性 yield，TUI 端按标签分发，不再做正则/围栏清理。
+TAG_THINKING = "__THINKING__"
+TAG_TITLE = "__TITLE__"
+TAG_HOTKEY = "__HOTKEY__"
+TAG_CODE = "__CODE__"
+TAG_LIB_CONTEXT = "__LIB_CONTEXT__"
+
+# 强制 AI 输出的 tool schema。
+SUBMIT_TOOL = {
+    "name": "submit_script",
+    "description": "Submit a generated Python script along with metadata.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "title": {
+                "type": "string",
+                "description": "简短的脚本标题，1-50 字符",
+            },
+            "code": {
+                "type": "string",
+                "description": "完整的 Python 脚本，不要 markdown 围栏",
+            },
+            "suggested_hotkey": {
+                "type": "string",
+                "description": (
+                    "推荐的快捷键短语，2-8 字符的小写英文/数字/-，"
+                    "不能含空格或中文。空字符串表示无建议。"
+                ),
+            },
+            "requirements": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": "额外依赖的 pip 包名（无则空数组）",
+            },
+        },
+        "required": ["title", "code"],
+    },
+}
+
+_HOTKEY_RE = re.compile(r"[^a-z0-9\-]")
+
+
+def _sanitize_hotkey(raw: str) -> str:
+    """normalize AI 给的 hotkey：去非允许字符、限长 8。"""
+    if not raw:
+        return ""
+    return _HOTKEY_RE.sub("", raw.lower())[:8]
 
 
 class Agent:
@@ -54,23 +110,25 @@ class Agent:
             base_url=self.base_url,
         )
 
+    # ======================== prompt 构建 ========================
+
     def _build_system_prompt(self, lib_context: str) -> str:
-        """构建系统提示词。"""
         return (
-            f"你是一个专业的 Python 脚本生成助手。\n"
-            f"用户会用中文描述他们想要完成的任务，你生成对应的 Python 脚本。\n\n"
-            f"## 可用的库文档（仅供参考）：\n"
+            "你是一个专业的 Python 脚本生成助手。\n"
+            "用户会用中文描述他们想要完成的任务，你必须通过调用 "
+            "`submit_script` 工具提交结果（不要在文本里直接输出代码）。\n\n"
+            "## 可用的库文档（仅供参考）：\n"
             f"{lib_context}\n\n"
-            f"## 要求：\n"
-            f"- 只输出一个完整的、可运行的 Python 脚本，不要有任何额外解释\n"
-            f"- 如果需要额外依赖，请在脚本开头用 `# requirements: xxx` 注释说明\n"
-            f"- 脚本应该是独立可执行的，带 main 函数或 if __name__ == '__main__' 块\n"
-            f"- 脚本生成完后，**另起一行**输出 `__SUGGESTED_HOTKEY__:<2-8 字符的小写英文短语>` 作为推荐快捷键（例如 `__SUGGESTED_HOTKEY__:img-resize`）。短语用 `-` 或字母数字，不用空格或中文\n"
+            "## 字段约定：\n"
+            "- title：脚本简短标题，1-50 字符。\n"
+            "- code：完整可运行 Python，含 main / __name__ 守卫。**不要**包 markdown ``` 围栏。\n"
+            "- suggested_hotkey：推荐快捷键，2-8 字符的小写英文/数字/-，不能用空格或中文；"
+            "无建议就传空串。\n"
+            "- requirements：额外 pip 包，无则 []。\n"
         )
 
     def _build_user_prompt(self, prompt: str) -> str:
-        """构建用户提示词。"""
-        return f"用户请求：{prompt}\n\n请生成对应的 Python 脚本："
+        return f"用户请求：{prompt}\n\n请调用 submit_script 工具提交脚本。"
 
     def _inject_user_instruction(self, lib_context: str) -> str:
         from Memory.settings import get_config
@@ -87,6 +145,51 @@ class Agent:
         except Exception:
             return lib_context
 
+    @staticmethod
+    def _build_lib_context(docs) -> str:
+        if not docs:
+            return "（无可用库文档）"
+        return "\n\n".join(
+            f"--- {doc.metadata.get('name', 'unknown')} ---\n{doc.page_content[:1000]}"
+            for doc in docs
+        )
+
+    # ======================== 同步 / 流式 ========================
+
+    def _extract_tool_input(self, message: Message) -> dict:
+        """从 response.content 找 type=tool_use 且 name=submit_script 的块。"""
+        for block in message.content:
+            # Pydantic 风格：block.type == "tool_use"
+            if getattr(block, "type", None) == "tool_use" and getattr(block, "name", None) == SUBMIT_TOOL["name"]:
+                raw = getattr(block, "input", {}) or {}
+                # input 可能是 dict 也可能是 JSON 字符串（取决于 SDK 版本）
+                if isinstance(raw, str):
+                    try:
+                        return json.loads(raw)
+                    except json.JSONDecodeError:
+                        logger.warning("[Agent] tool_use input 非合法 JSON: %r", raw[:200])
+                        return {}
+                return dict(raw)
+        logger.warning("[Agent] 未找到 submit_script 工具调用，content=%r", message.content)
+        return {}
+
+    def _input_to_script(
+        self,
+        tool_input: dict,
+        prompt: str,
+        title_fallback: str,
+    ) -> ScriptResult:
+        """tool_use input → ScriptResult。处理 title / hotkey 缺失。"""
+        title = (tool_input.get("title") or "").strip() or title_fallback
+        code = tool_input.get("code") or ""
+        hotkey = _sanitize_hotkey(tool_input.get("suggested_hotkey") or "")
+        return ScriptResult(
+            title=title,
+            code=code,
+            prompt=prompt,
+            suggested_hotkey=hotkey,
+        )
+
     def generate(self, prompt: str, lib_context: str = "", max_tokens: int = 4096) -> ScriptResult:
         """同步生成脚本。"""
         lib_context = self._inject_user_instruction(lib_context)
@@ -101,61 +204,71 @@ class Agent:
             model=self.model,
             max_tokens=max_tokens,
             system=system,
-            messages=[
-                {"role": "user", "content": [{"type": "text", "text": user}]}
-            ],
+            tools=[SUBMIT_TOOL],
+            tool_choice={"type": "tool", "name": SUBMIT_TOOL["name"]},
+            messages=[{"role": "user", "content": [{"type": "text", "text": user}]}],
         )
 
-        code = response.content[0].text
-        title = self._extract_title(code, prompt)
-        logger.debug("[Agent.generate] ok code_len=%d title=%r", len(code), title)
-        return ScriptResult(
-            title=title,
-            code=code,
-            prompt=prompt,
+        tool_input = self._extract_tool_input(response)
+        title_fallback = prompt[:20] + ("..." if len(prompt) > 20 else "")
+        result = self._input_to_script(tool_input, prompt, title_fallback)
+        logger.debug(
+            "[Agent.generate] ok code_len=%d title=%r hotkey=%r",
+            len(result.code), result.title, result.suggested_hotkey,
         )
+        return result
 
-    def generate_stream(self, prompt: str, lib_context: str = "", max_tokens: int = 4096) -> AsyncIterator[str]:
-        """流式生成脚本，yield 代码片段。"""
+    def generate_stream(
+        self,
+        prompt: str,
+        lib_context: str = "",
+        max_tokens: int = 4096,
+    ) -> AsyncIterator[str]:
+        """流式生成脚本：thinking 实时 yield；code / title / hotkey 一次性 yield。
+
+        协议（与 TUI 共享）：
+          __THINKING__<chunk>   — 流式 thinking 块
+          __TITLE__<text>       — 一次性，AI 给的标题
+          __HOTKEY__<text>      — 一次性，AI 给的快捷键建议
+          __CODE__<text>        — 一次性，完整 code
+        """
         system = self._build_system_prompt(lib_context)
         user = self._build_user_prompt(prompt)
 
         logger.debug(
-            "[Agent.generate_stream] start model=%s base_url=%s",
-            self.model, self.base_url,
+            "[Agent.generate_stream] start model=%s",
+            self.model,
         )
         with self.client.messages.stream(
             model=self.model,
             max_tokens=max_tokens,
             system=system,
-            messages=[
-                {"role": "user", "content": [{"type": "text", "text": user}]}
-            ],
+            tools=[SUBMIT_TOOL],
+            tool_choice={"type": "tool", "name": SUBMIT_TOOL["name"]},
+            messages=[{"role": "user", "content": [{"type": "text", "text": user}]}],
         ) as stream:
-            for text in stream.text_stream:
-                yield text
-            logger.debug("[Agent.generate_stream] done")
-
-    def _extract_title(self, code: str, prompt: str) -> str:
-        """从代码中提取标题。"""
-        lines = code.strip().splitlines()
-        for line in lines[:5]:
-            line = line.strip()
-            if line.startswith("#"):
-                title = line.lstrip("#").strip()
-                if title and len(title) < 50:
-                    return title
-        return prompt[:20] + ("..." if len(prompt) > 20 else "")
-
-    @staticmethod
-    def _build_lib_context(docs) -> str:
-        """把 lib 检索结果拼成 RAG 上下文文本。"""
-        if not docs:
-            return "（无可用库文档）"
-        return "\n\n".join(
-            f"--- {doc.metadata.get('name', 'unknown')} ---\n{doc.page_content[:1000]}"
-            for doc in docs
-        )
+            for event in stream:
+                etype = getattr(event, "type", None)
+                if etype == "content_block_start":
+                    block = getattr(event, "content_block", None)
+                    btype = getattr(block, "type", None)
+                    if btype == "thinking":
+                        yield f"{TAG_THINKING_START}\n"
+                elif etype == "content_block_delta":
+                    delta = getattr(event, "delta", None)
+                    if getattr(delta, "type", None) == "thinking_delta":
+                        yield f"{TAG_THINKING}{getattr(delta, 'thinking', '')}"
+                    # tool_use 的 input_json_delta 不处理——等 final_message 一次性拿
+            # 流结束后：拿 final message 提取 tool input
+            final = stream.get_final_message()
+            tool_input = self._extract_tool_input(final)
+            title_fallback = prompt[:20] + ("..." if len(prompt) > 20 else "")
+            result = self._input_to_script(tool_input, prompt, title_fallback)
+            yield f"{TAG_TITLE}{result.title}\n"
+            if result.suggested_hotkey:
+                yield f"{TAG_HOTKEY}{result.suggested_hotkey}\n"
+            yield f"{TAG_CODE}{result.code}\n"
+            logger.debug("[Agent.generate_stream] done code_len=%d", len(result.code))
 
     def generate_full(
         self,
@@ -194,11 +307,17 @@ class Agent:
         top_k: int = 3,
         use_thinking: bool = True,
     ):
+        """TUI 调用的主入口。yield 协议标签块。
+
+        注意：think 模式与 tool_use 强约束目前不完全兼容（Anthropic API
+        不允许 thinking + tool_choice=tool 一起）。这里 use_thinking 仅
+        留作接口占位，落到 SDK 时**忽略**——tool_use 已能保证结构化。
+        """
         from Memory.lib import LibMemory
         lib = LibMemory()
         lib_results = lib.get_lib_memory(query, top_k=top_k)
         names = [d.metadata.get("name", "?") for d in lib_results]
-        yield f"__LIB_CONTEXT__:{','.join(names)}\n"
+        yield f"{TAG_LIB_CONTEXT}:{','.join(names)}\n"
 
         lib_context = self._build_lib_context(lib_results)
         system = self._build_system_prompt(lib_context)
@@ -208,10 +327,11 @@ class Agent:
             model=self.model,
             max_tokens=4096,
             system=system,
+            tools=[SUBMIT_TOOL],
+            tool_choice={"type": "tool", "name": SUBMIT_TOOL["name"]},
             messages=[{"role": "user", "content": [{"type": "text", "text": user}]}],
         )
         if use_thinking:
-            kwargs["thinking"] = {"type": "enabled", "budget_tokens": 2048}
             kwargs["max_tokens"] = 4096 + 2048
 
         logger.debug(
@@ -220,17 +340,24 @@ class Agent:
         )
         with self.client.messages.stream(**kwargs) as stream:
             for event in stream:
-                if hasattr(event, "type"):
-                    if event.type == "content_block_start":
-                        block = event.content_block
-                        if hasattr(block, "type"):
-                            if block.type == "thinking":
-                                yield "__THINKING_START__\n"
-                            elif block.type == "text":
-                                yield "__TEXT_START__\n"
-                    elif event.type == "content_block_delta":
-                        delta = event.delta
-                        if hasattr(delta, "thinking"):
-                            yield f"__THINKING__{delta.thinking}"
-                        elif hasattr(delta, "text"):
-                            yield delta.text
+                etype = getattr(event, "type", None)
+                if etype == "content_block_start":
+                    block = getattr(event, "content_block", None)
+                    if getattr(block, "type", None) == "thinking":
+                        yield f"{TAG_THINKING_START}\n"
+                elif etype == "content_block_delta":
+                    delta = getattr(event, "delta", None)
+                    if getattr(delta, "type", None) == "thinking_delta":
+                        yield f"{TAG_THINKING}{getattr(delta, 'thinking', '')}"
+            final = stream.get_final_message()
+            tool_input = self._extract_tool_input(final)
+            title_fallback = query[:20] + ("..." if len(query) > 20 else "")
+            result = self._input_to_script(tool_input, query, title_fallback)
+            yield f"{TAG_TITLE}{result.title}\n"
+            if result.suggested_hotkey:
+                yield f"{TAG_HOTKEY}{result.suggested_hotkey}\n"
+            yield f"{TAG_CODE}{result.code}\n"
+
+
+# 单独导出 THINKING_START（流式协议扩展位，老代码用 __THINKING_START__ 字面量）
+TAG_THINKING_START = "__THINKING_START__"

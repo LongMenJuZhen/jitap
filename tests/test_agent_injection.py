@@ -12,10 +12,24 @@ class FakeResponse:
         self.content = [MagicMock(text=text)]
 
 
+class FakeToolUseResponse:
+    """模拟 messages.create 返回一个 tool_use block 的响应。"""
+
+    def __init__(self, title: str = "fake", code: str = "print(1)", hotkey: str = "fk"):
+        block = MagicMock()
+        block.type = "tool_use"
+        block.name = "submit_script"
+        block.input = {"title": title, "code": code, "suggested_hotkey": hotkey, "requirements": []}
+        self.content = [block]
+
+
 def _make_agent(response_text: str = "# fake\nprint(1)"):
+    """默认返回 tool_use 响应（Agent 现在走 tool_use，不解析文本）。"""
     with patch("Agent.main.Anthropic") as m:
         client = MagicMock()
-        client.messages.create.return_value = FakeResponse(response_text)
+        client.messages.create.return_value = FakeToolUseResponse(
+            title="fake", code=response_text, hotkey="fk",
+        )
         m.return_value = client
         return Agent(api_key="sk-test", base_url="https://fake.example/v1", model="test"), client
 
@@ -73,15 +87,30 @@ def test_user_instruction_injected(tmp_data_dir):
     assert "USER_CUSTOM_RULE" in system
 
 
-def test_generate_prompt_includes_hotkey_protocol(tmp_data_dir):
-    """_build_system_prompt 应提示 AI 输出 __SUGGESTED_HOTKEY__ 标签。"""
+def test_generate_prompt_includes_submit_script_protocol(tmp_data_dir):
+    """_build_system_prompt 应提示 AI 用 submit_script 工具。"""
     agent, client = _make_agent()
-    client.messages.create.return_value = FakeResponse("print('hi')")
+    client.messages.create.return_value = FakeToolUseResponse()
     agent.generate("hello", lib_context="")
-    system = client.messages.create.call_args.kwargs["system"]
-    assert "__SUGGESTED_HOTKEY__" in system
-    # 顺便确认 hotkey 格式提示
-    assert "2-8" in system or "2 到 8" in system
+    call = client.messages.create.call_args
+    system = call.kwargs["system"]
+    assert "submit_script" in system
+    assert "suggested_hotkey" in system
+    # 还要断言确实传了 tools + tool_choice
+    tools = call.kwargs.get("tools") or []
+    assert any(t.get("name") == "submit_script" for t in tools)
+    tc = call.kwargs.get("tool_choice")
+    assert tc == {"type": "tool", "name": "submit_script"}
+
+
+def test_generate_returns_structured_script_result(tmp_data_dir):
+    """generate() 应直接拿 tool_use.input 字段，无文本解析。"""
+    agent, _ = _make_agent()
+    # _make_agent 默认用 FakeToolUseResponse(title=fake, code=..., hotkey=fk)
+    result = agent.generate("hello", lib_context="")
+    assert result.title == "fake"
+    assert result.code == "# fake\nprint(1)"
+    assert result.suggested_hotkey == "fk"
 
 
 # 注：generate_script 流解析 __SUGGESTED_HOTKEY__:xxx 标签的逻辑

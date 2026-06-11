@@ -9,6 +9,7 @@ MESSAGES = {
     "agent.not_ready": "エージェントをロード中です。しばらくお待ちください",
     "ai.fail": "生成に失敗しました: {err}",
     "ai.generating": "🤖 スクリプトを生成中(初回エージェント ロードは遅くなる場合があります)...",
+    "ai.empty": "AI がコードを返しませんでした(tool_use 失敗の可能性)、再試行してください",
     "ai.new_title": "🤖 新規スクリプト: {q}",
     "browser.delete.confirm": "「{title}」を削除しますか?",
     "browser.delete_fail": "削除失敗: {err}",
