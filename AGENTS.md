@@ -35,6 +35,8 @@ jitap/
 
 ## Build, Test, and Development Commands
 
+- 如果更改未涉及TUI,请不要对TUI进行测试，TUI测试花费的时间较长
+
 | Command | Purpose |
 |---|---|
 | `uv sync` | Install all dependencies (including dev group) |
