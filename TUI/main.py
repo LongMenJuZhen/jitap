@@ -690,6 +690,7 @@ class JitapApp(App):
         self.query_one("#code-content", Static).update(panel)
 
     def _stream_code(self, buffer: str) -> None:
+        from rich.syntax import Syntax  # 与 _render_code 一致；_stream_code 也需要
         syntax = Syntax(buffer, "python", theme="monokai", line_numbers=True)
         self.query_one("#code-content", Static).update(syntax)
         scroll = self.query_one("#code-panel", VerticalScroll)
