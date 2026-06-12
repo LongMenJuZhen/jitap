@@ -78,7 +78,7 @@ def risk_level(code: str) -> int:
 
 def format_findings(findings: list[dict], max_show: int = 5) -> str:
     """把 findings 格式化成可读字符串（i18n）。"""
-    from i18n import t as _t
+    from jitap.i18n import t as _t
     if not findings:
         return _t("safety.findings.empty")
     lines = [_t("safety.findings.title", n=len(findings))]

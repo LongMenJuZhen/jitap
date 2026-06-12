@@ -9,8 +9,8 @@ pytestmark = pytest.mark.tui
 
 
 def test_browser_compose_empty(tmp_data_dir):
-    from Memory.script import clear
-    from TUI.main import ScriptsBrowserScreen
+    from jitap.Memory.script import clear
+    from jitap.TUI.main import ScriptsBrowserScreen
     clear()
     s = ScriptsBrowserScreen()
     assert s.scripts == []
@@ -18,8 +18,8 @@ def test_browser_compose_empty(tmp_data_dir):
 
 
 def test_browser_compose_with_scripts(tmp_data_dir, fake_chroma):
-    from Memory.script import clear, save
-    from TUI.main import ScriptsBrowserScreen
+    from jitap.Memory.script import clear, save
+    from jitap.TUI.main import ScriptsBrowserScreen
     clear()
     save("Foo", "x", "foo")
     save("Bar", "y", "bar")
@@ -30,7 +30,7 @@ def test_browser_compose_with_scripts(tmp_data_dir, fake_chroma):
 
 
 def test_confirm_screen_dismiss_false():
-    from TUI.main import ConfirmScreen, JitapApp
+    from jitap.TUI.main import ConfirmScreen, JitapApp
 
     async def _run():
         app = JitapApp()
@@ -48,7 +48,7 @@ def test_confirm_screen_dismiss_false():
 
 
 def test_confirm_screen_dismiss_true():
-    from TUI.main import ConfirmScreen, JitapApp
+    from jitap.TUI.main import ConfirmScreen, JitapApp
 
     async def _run():
         app = JitapApp()
@@ -66,8 +66,8 @@ def test_confirm_screen_dismiss_true():
 
 
 def test_browser_favorite_action(tmp_data_dir):
-    from Memory.script import clear, save, toggle_favorite
-    from TUI.main import ScriptsBrowserScreen
+    from jitap.Memory.script import clear, save, toggle_favorite
+    from jitap.TUI.main import ScriptsBrowserScreen
     clear()
     s = save("foo", "x")
     new = toggle_favorite(s.script_id)

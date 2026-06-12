@@ -1,7 +1,11 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
 [project]
 name = "jitap"
 version = "0.5.2"
-description = "Add your description here"
+description = "Python-friendly AI script library TUI: LLM writes one-off scripts, jitap stores and reuses them."
 readme = "README.md"
 requires-python = ">=3.14"
 dependencies = [
@@ -23,6 +27,9 @@ dependencies = [
     "weasyprint>=69.0",
 ]
 
+[project.scripts]
+jita = "jitap.main:main"
+
 [dependency-groups]
 dev = [
     "pytest>=9.0.3",
@@ -34,4 +41,15 @@ dev = [
 addopts = "-m 'not tui'"
 markers = [
     "tui: tests that spin up a Textual pilot (slow, 6-7s each). Run with `pytest -m tui`.",
+    "network: tests that need PyPI / network access. Run explicitly with `pytest -m network`.",
 ]
+
+# src/ 布局：源码全在 src/jitap/ 下。运行时版本号由 importlib.metadata 兜底
+#（见 src/jitap/jitap_version.py），pyproject 里的 version 字段由 hatchling
+# 写入 wheel metadata 即可。
+[tool.hatch.build.targets.wheel]
+packages = ["src/jitap"]
+
+[tool.hatch.build.targets.wheel.force-include]
+"src/jitap/Memory/Config/config.toml" = "jitap/Memory/Config/config.toml"
+"src/jitap/Memory/Config/user_instruction.md" = "jitap/Memory/Config/user_instruction.md"

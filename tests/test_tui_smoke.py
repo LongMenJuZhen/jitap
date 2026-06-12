@@ -8,7 +8,7 @@ pytestmark = pytest.mark.tui
 
 
 def test_compose_runs(tmp_data_dir):
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
     import asyncio
 
     async def _test():
@@ -23,8 +23,8 @@ def test_compose_runs(tmp_data_dir):
 
 
 def test_input_to_review(tmp_data_dir):
-    from TUI.main import JitapApp
-    from Memory.script import save
+    from jitap.TUI.main import JitapApp
+    from jitap.Memory.script import save
     import asyncio
 
     save("PDF 提取", "import pypdf", "把 PDF 转 txt")
@@ -44,7 +44,7 @@ def test_input_to_review(tmp_data_dir):
 
 
 def test_summarize_truncates():
-    from TUI.main import _summarize_output
+    from jitap.TUI.main import _summarize_output
     long_line = "x" * 500
     summary = _summarize_output(long_line, "", 0)
     assert len(summary) < 200

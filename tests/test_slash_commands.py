@@ -9,7 +9,7 @@ pytestmark = pytest.mark.tui
 
 
 def _make_app_with_data():
-    from Memory.script import clear, save, increment_use, set_hotkey, toggle_favorite
+    from jitap.Memory.script import clear, save, increment_use, set_hotkey, toggle_favorite
     clear()
     s1 = save("Foo", "print(1)", "foo")
     s2 = save("Bar", "print(2)", "bar")
@@ -24,7 +24,7 @@ def _make_app_with_data():
 
 
 async def _run_command(cmd: str):
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
     app = JitapApp()
     async with app.run_test() as pilot:
         await pilot.pause()
@@ -97,7 +97,7 @@ def test_command_unknown(tmp_data_dir, fake_chroma):
 
 
 def test_script_get_recent(tmp_data_dir):
-    from Memory.script import get_recent, save, increment_use, clear
+    from jitap.Memory.script import get_recent, save, increment_use, clear
     clear()
     s1 = save("old", "x")
     s2 = save("new", "y")
@@ -111,7 +111,7 @@ def test_script_get_recent(tmp_data_dir):
 
 
 def test_script_get_stats(tmp_data_dir):
-    from Memory.script import get_stats, save, increment_use, clear, set_hotkey, toggle_favorite
+    from jitap.Memory.script import get_stats, save, increment_use, clear, set_hotkey, toggle_favorite
     clear()
     s = save("x", "y")
     for _ in range(3):

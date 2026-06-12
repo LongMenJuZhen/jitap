@@ -11,10 +11,10 @@ import json
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from i18n import t as _t
+from jitap.i18n import t as _t
 
 if TYPE_CHECKING:
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
 
 
 async def run_command(app: "JitapApp", cmd: str) -> None:
@@ -25,7 +25,7 @@ async def run_command(app: "JitapApp", cmd: str) -> None:
     arg = parts[1].strip() if len(parts) > 1 else ""
 
     try:
-        from Memory.script import (
+        from jitap.Memory.script import (
             clear as script_clear,
             get_all,
             get_favorites,
@@ -78,7 +78,7 @@ async def run_command(app: "JitapApp", cmd: str) -> None:
         elif name in ("diag", "diagnose", "check"):
             _cmd_diag(app)
         elif name in ("version", "v"):
-            from jitap_version import get_version
+            from jitap.jitap_version import get_version
             app.notify(_t("version.line", ver=get_version()), timeout=3)
         elif name in ("about", "info"):
             app.notify(
@@ -148,7 +148,7 @@ def _cmd_find(app: "JitapApp", arg: str) -> None:
         search_code = True
         kw = parts[1]
     if search_code:
-        from Memory.script import get_all
+        from jitap.Memory.script import get_all
         found = [s for s in get_all() if kw.lower() in s.code.lower()]
         if not found:
             app.notify(_t("find.no_code_match", kw=kw), timeout=2)
@@ -175,7 +175,7 @@ def _cmd_find(app: "JitapApp", arg: str) -> None:
 
 def _cmd_run(app: "JitapApp", arg: str) -> None:
     """ /run <hotkey>：选中脚本 → REVIEW → 跳过审阅直接执行。"""
-    from Memory.script import get_by_hotkey
+    from jitap.Memory.script import get_by_hotkey
     if not arg:
         app.notify(_t("cmd.no_arg_usage", cmd="/run"), severity="warning", timeout=2)
         return
@@ -183,8 +183,8 @@ def _cmd_run(app: "JitapApp", arg: str) -> None:
     if not s:
         app.notify(_t("run.no_hk", hk=arg), severity="warning", timeout=2)
         return
-    from Agent.main import ScriptResult
-    from TUI.main import Phase
+    from jitap.Agent.main import ScriptResult
+    from jitap.TUI.main import Phase
     app.selected_script = ScriptResult(
         title=s.title, code=s.code, prompt=s.prompt,
         description=_t("description.use_count", n=s.use_count),
@@ -194,13 +194,13 @@ def _cmd_run(app: "JitapApp", arg: str) -> None:
     app._render_code(app.selected_script)
     app.phase = Phase.REVIEW
     # /run 明确意图：跳过审阅、直接执行
-    from TUI.main import _schedule
+    from jitap.TUI.main import _schedule
     _schedule(app._action_run())
 
 
 def _cmd_diag(app: "JitapApp") -> None:
     """ /diag：跨多项运行时诊断。"""
-    from Memory.settings import get_config, get_paths
+    from jitap.Memory.settings import get_config, get_paths
     cfg = get_config()
     paths = get_paths()
     lines = [_t("diag.title")]
@@ -212,12 +212,12 @@ def _cmd_diag(app: "JitapApp") -> None:
     lines.append(f"  LLM:       {model} @ {base_url[:30]}{'…' if len(base_url) > 30 else ''}")
     lines.append("  api_key:   " + (_t("diag.api_key_ok") if api_key else _t("diag.api_key_bad")))
     lines.append("  agent:     " + (_t("diag.agent_ready") if app._agent_ready else _t("diag.agent_loading")))
-    from Memory.script import get_stats, is_seeded
+    from jitap.Memory.script import get_stats, is_seeded
     stats = get_stats()
     lines.append(_t("diag.lib_summary", total=stats['total'], favs=stats['favorited'], hk=stats['with_hotkey']))
     lines.append("  seed:    " + (_t("diag.seed_injected") if is_seeded() else _t("diag.seed_not_injected")))
     try:
-        from Memory.vector_store import get_vector_store
+        from jitap.Memory.vector_store import get_vector_store
         vs = get_vector_store()
         lines.append(f"  embed:   {vs.embed_model_name}")
     except Exception as e:
@@ -227,8 +227,8 @@ def _cmd_diag(app: "JitapApp") -> None:
 
 def _cmd_seed(app: "JitapApp") -> None:
     """ /seed：清空再注入预制脚本。"""
-    from Memory.script import seed_if_empty, clear
-    from Memory.seed_scripts import SEED_SCRIPTS
+    from jitap.Memory.script import seed_if_empty, clear
+    from jitap.Memory.seed_scripts import SEED_SCRIPTS
     clear()
     n = seed_if_empty(SEED_SCRIPTS)
     app.notify(_t("seed.reinjected", n=n), timeout=3)
@@ -236,8 +236,8 @@ def _cmd_seed(app: "JitapApp") -> None:
 
 def _cmd_export(app: "JitapApp") -> None:
     """ /export：所有脚本 → JSON。"""
-    from Memory.script import get_all
-    from Memory.settings import get_paths
+    from jitap.Memory.script import get_all
+    from jitap.Memory.settings import get_paths
     scripts = get_all()
     if not scripts:
         app.notify(_t("export.empty"), timeout=2)
@@ -264,8 +264,8 @@ def _cmd_export(app: "JitapApp") -> None:
 
 def _cmd_import(app: "JitapApp", arg: str) -> None:
     """ /import [path]：从 JSON 恢复脚本。"""
-    from Memory.script import save, set_hotkey, toggle_favorite
-    from Memory.settings import get_paths
+    from jitap.Memory.script import save, set_hotkey, toggle_favorite
+    from jitap.Memory.settings import get_paths
     src = arg or str(get_paths().data_dir / "scripts_export.json")
     p = Path(src)
     if not p.exists():
@@ -294,7 +294,7 @@ def _cmd_rename(app: "JitapApp", arg: str) -> None:
         app.notify(_t("cmd.no_arg_usage", cmd="/rename"), severity="warning", timeout=2)
         return
     try:
-        from Memory.script import get, _patch_metadata
+        from jitap.Memory.script import get, _patch_metadata
         s = get(app.selected_script.script_id)
         if s is None:
             app.notify(_t("rename.not_in_history"), severity="warning", timeout=2)
@@ -310,8 +310,8 @@ def _cmd_rename(app: "JitapApp", arg: str) -> None:
 
 
 def _cmd_clean(app: "JitapApp") -> None:
-    from Memory.settings import get_paths
-    from TUI.screens import ConfirmScreen
+    from jitap.Memory.settings import get_paths
+    from jitap.TUI.screens import ConfirmScreen
     log_path = get_paths().data_dir / "exec.log"
     if not log_path.exists():
         app.notify(_t("clean.no_log"), timeout=2)
@@ -331,7 +331,7 @@ def _cmd_clean(app: "JitapApp") -> None:
 
 def _cmd_dup(app: "JitapApp", arg: str) -> None:
     """ /dup <名> 复制一个脚本（标题加「(副本)」）。"""
-    from Memory.script import find_by_title, get_by_hotkey, save
+    from jitap.Memory.script import find_by_title, get_by_hotkey, save
     if not arg:
         app.notify(_t("cmd.no_arg_usage", cmd="/dup"), severity="warning", timeout=2)
         return
@@ -349,7 +349,7 @@ def _cmd_dup(app: "JitapApp", arg: str) -> None:
 
 def _cmd_untag(app: "JitapApp", arg: str) -> None:
     """ /untag <名>：清掉脚本的 hotkey。"""
-    from Memory.script import get_by_hotkey, set_hotkey, find_by_title
+    from jitap.Memory.script import get_by_hotkey, set_hotkey, find_by_title
     if not arg:
         app.notify(_t("cmd.no_arg_usage", cmd="/untag"), severity="warning", timeout=2)
         return
@@ -373,8 +373,8 @@ def _cmd_untag(app: "JitapApp", arg: str) -> None:
 
 def _cmd_delete(app: "JitapApp", arg: str) -> None:
     """ /delete <名|hotkey>：删脚本（需确认）。"""
-    from Memory.script import find_by_title, get_by_hotkey, remove
-    from TUI.screens import ConfirmScreen
+    from jitap.Memory.script import find_by_title, get_by_hotkey, remove
+    from jitap.TUI.screens import ConfirmScreen
     if not arg:
         app.notify(_t("cmd.no_arg_usage", cmd="/delete"), severity="warning", timeout=2)
         return
@@ -402,7 +402,7 @@ def _cmd_delete(app: "JitapApp", arg: str) -> None:
 
 def _cmd_top(app: "JitapApp") -> None:
     """ /top：最常用脚本列表。"""
-    from Memory.script import get_top
+    from jitap.Memory.script import get_top
     top = get_top(limit=10)
     if not top:
         app.notify(_t("top.empty"), timeout=2)
@@ -431,13 +431,13 @@ def _cmd_docs(app: "JitapApp") -> None:
 
 def _cmd_lang(app: "JitapApp", arg: str) -> None:
     """ /lang [zh|en|ja]：切换/显示当前语言。"""
-    from i18n import set_lang, get_lang, available_langs
+    from jitap.i18n import set_lang, get_lang, available_langs
     if not arg:
         app.notify(_t("lang.current", lang=get_lang()), timeout=3)
     elif arg in available_langs():
         set_lang(arg)
         try:
-            from Memory.settings import get_config
+            from jitap.Memory.settings import get_config
             cfg = get_config()
             cfg.set("ui_language", arg) if hasattr(cfg, "set") else None
         except Exception:

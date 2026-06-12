@@ -10,7 +10,7 @@ from __future__ import annotations
 
 def main() -> None:
     """启动 jitap TUI。"""
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
     app = JitapApp()
     app.run()
 

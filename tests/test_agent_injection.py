@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
-from Agent.main import Agent, ScriptResult
+from jitap.Agent.main import Agent, ScriptResult
 
 
 class FakeResponse:
@@ -25,7 +25,7 @@ class FakeToolUseResponse:
 
 def _make_agent(response_text: str = "# fake\nprint(1)"):
     """默认返回 tool_use 响应（Agent 现在走 tool_use，不解析文本）。"""
-    with patch("Agent.main.Anthropic") as m:
+    with patch("jitap.Agent.main.Anthropic") as m:
         client = MagicMock()
         client.messages.create.return_value = FakeToolUseResponse(
             title="fake", code=response_text, hotkey="fk",
@@ -62,7 +62,7 @@ def test_search_history(tmp_data_dir, fake_chroma):
     仍能验证 ScriptResult 字段装配正确。
     """
     agent, _ = _make_agent()
-    from Memory.script import save, clear
+    from jitap.Memory.script import save, clear
     clear()
     save("PDF 提取", "import pypdf", "把 PDF 转 txt")
     save("图片缩放", "from PIL import Image", "缩放")
@@ -75,7 +75,7 @@ def test_search_history(tmp_data_dir, fake_chroma):
 
 def test_user_instruction_injected(tmp_data_dir):
     from pathlib import Path
-    import Memory.settings as settings_mod
+    import jitap.Memory.settings as settings_mod
     import os
     instr_file = tmp_data_dir / "instr.md"
     instr_file.write_text("USER_CUSTOM_RULE", encoding="utf-8")

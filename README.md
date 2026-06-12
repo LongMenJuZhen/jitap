@@ -1,4 +1,9 @@
-# JITA(急祂)
+# jitap
+
+> Python 友好的 AI 脚本库 TUI — 让 LLM 写一次性脚本，下次直接搜出来跑。
+
+[![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
+[![Python 3.14+](https://img.shields.io/badge/python-3.14+-blue.svg)](https://www.python.org/)
 
 ## 介绍
 
@@ -35,9 +40,16 @@
 需要 Python 3.14+ 和 [uv](https://github.com/astral-sh/uv)。
 
 ```bash
-git clone <repo> jitap
+git clone https://github.com/LongMenJuZhen/jitap.git
 cd jitap
+uv tool install -e .     # 安装 jita 命令到 uv tool 目录
+```
+
+或者 dev 模式（自己改 src/）：
+
+```bash
 uv sync
+uv run jita
 ```
 
 ### 配置
@@ -61,14 +73,16 @@ model = "qwen2.5-coder:7b"
 
 ### 运行
 
+任意目录敲 `jita` 启动 TUI：
+
 ```bash
-uv run main.py
+jita
 ```
 
-或者用 textual-dev 带热重载：
+dev 模式带热重载：
 
 ```bash
-uv run textual run --dev TUI/main.py:JitapApp
+uv run textual run --dev src/jitap/TUI/main.py:JitapApp
 ```
 
 ### 使用

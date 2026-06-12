@@ -13,7 +13,7 @@ from rich.panel import Panel
 from textual.binding import Binding
 from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
-from i18n import t as _t
+from jitap.i18n import t as _t
 from textual.widgets import Button, Input, Label, ListItem, ListView, Static
 
 
@@ -150,7 +150,7 @@ class HotkeyModal(ModalScreen[Optional[str]]):
         """输入改变时实时 probe，给冲突提示（不挡用户继续输入）。"""
         if not self.conflict_taken_by:
             return
-        from Memory.script import probe_hotkey  # 懒加载避免循环
+        from jitap.Memory.script import probe_hotkey  # 懒加载避免循环
         v = event.value.strip()
         taken = probe_hotkey(v) if v else None
         toast = self.query_one("#hotkey-toast", Static)
@@ -253,14 +253,14 @@ class WelcomeModal(ModalScreen[None]):
 
 def should_show_welcome() -> bool:
     """是否应该展示欢迎弹窗。"""
-    from Memory.settings import get_paths
+    from jitap.Memory.settings import get_paths
     flag = get_paths().data_dir / ".welcome_shown"
     return not flag.exists()
 
 
 def mark_welcome_shown() -> None:
     """标记欢迎弹窗已展示。"""
-    from Memory.settings import get_paths
+    from jitap.Memory.settings import get_paths
     flag = get_paths().data_dir / ".welcome_shown"
     try:
         flag.parent.mkdir(parents=True, exist_ok=True)
@@ -312,7 +312,7 @@ class ScriptsBrowserScreen(ModalScreen):
 
     def __init__(self) -> None:
         super().__init__()
-        from Memory.script import get_all
+        from jitap.Memory.script import get_all
         self.scripts: list = get_all()
         self.selected_idx = 0
 

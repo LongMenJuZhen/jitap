@@ -94,6 +94,7 @@ MESSAGES = {
     "exec.log.fail": "ログ書き込み失敗: {err}",
     "exec.not_running": "実行中のスクリプトはありません",
     "exec.running": ">>> 実行中...",
+    "exec.installing_deps": "{n} 個の依存を装着中（初回 ~1-2 分、{py} にキャッシュ）...",
     "exec.success": "✅ 実行成功",
     "exec.summarize.deprecation": "⚠️ 非推奨警告あり",
     "exec.summarize.fail": "❌ 失敗 (exit {code})。エラー: 「{err}」",

@@ -49,13 +49,13 @@ from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.reactive import reactive
 from textual.widgets import Button, Input, Label, ListItem, ListView, Static
 
-from Agent import ScriptResult
+from jitap.Agent import ScriptResult
 # rich 的 Panel/Syntax 只在 _render_code 用 — 放到那里 lazy import，节省 30ms 启动
 
 # Agent 和 ScriptResult 改为 method 内 lazy import（避免启动时拉 anthropic）
-from i18n import set_lang as _set_lang, t as _t
+from jitap.i18n import set_lang as _set_lang, t as _t
 logger = logging.getLogger(__name__)
-from TUI.screens import (
+from jitap.TUI.screens import (
     ConfirmScreen,
     HotkeyModal,
     ScriptsBrowserScreen,
@@ -293,7 +293,7 @@ class JitapApp(App):
         if self._agent is None:
             with self._agent_lock:
                 if self._agent is None:
-                    from Agent.main import Agent
+                    from jitap.Agent.main import Agent
                     self._agent = Agent()
                     self._agent_ready = True
         return self._agent
@@ -359,7 +359,7 @@ class JitapApp(App):
         """App 启动后：根据 cfg.ui_language 切换语言，后台预热 agent，seed 脚本，弹 hotkey 建议。textual启动时自动调用"""
 
         try:
-            from Memory.settings import get_config
+            from jitap.Memory.settings import get_config
             lang = getattr(get_config(), "ui_language", "zh") or "zh"
             _set_lang(lang)
         except Exception:
@@ -400,7 +400,7 @@ class JitapApp(App):
         避免默默吞掉（用户得等搜索时才发现）。
         """
         try:
-            from Memory.vector_store import get_vector_store
+            from jitap.Memory.vector_store import get_vector_store
             vs = get_vector_store()
             logger.info("VectorStore warmed: %s", vs.embed_model_name)
         except Exception as e:
@@ -432,8 +432,8 @@ class JitapApp(App):
         """
         in_bg = threading.current_thread() is not threading.main_thread()
         try:
-            from Memory.script import seed_if_empty, last_seed_error
-            from Memory.seed_scripts import SEED_SCRIPTS
+            from jitap.Memory.script import seed_if_empty, last_seed_error
+            from jitap.Memory.seed_scripts import SEED_SCRIPTS
             t0 = time.perf_counter()
             n = seed_if_empty(SEED_SCRIPTS)
             dt = time.perf_counter() - t0
@@ -477,7 +477,7 @@ class JitapApp(App):
         """
         def _bg() -> None:
             try:
-                from Memory.script import get_all
+                from jitap.Memory.script import get_all
                 n = len(get_all())
                 self._safe_update_status(scripts=f"{n} 📚")
             except Exception:
@@ -488,7 +488,7 @@ class JitapApp(App):
         """后台线程：拿脚本总数更新到状态栏。"""
         def _bg() -> None:
             try:
-                from Memory.script import get_all
+                from jitap.Memory.script import get_all
                 n = len(get_all())
                 self._safe_update_status(scripts=f"{n} 📚")
             except Exception:
@@ -520,7 +520,7 @@ class JitapApp(App):
         if self._hotkey_ask_stopped:
             return
         try:
-            from Memory.script import get_suggested_hotkey_pending, get_hotkey_candidates
+            from jitap.Memory.script import get_suggested_hotkey_pending, get_hotkey_candidates
             # 优先 AI 建议的
             candidates = get_suggested_hotkey_pending(threshold=3)
             # 拼上启发式候选（去重——避免同一条弹两次）
@@ -543,14 +543,14 @@ class JitapApp(App):
             proposed = s.suggested_hotkey
             ai_suggested = True
         else:
-            from Memory.script import propose_hotkey
+            from jitap.Memory.script import propose_hotkey
             proposed = propose_hotkey(s.title)
             ai_suggested = False
 
         # probe 一下建议 hotkey 是否冲突，决定 modal 走冲突态
         conflict_taken_by = None
         suffix_suggestion = ""
-        from Memory.script import probe_hotkey, suggest_suffix_hotkey, get_by_hotkey
+        from jitap.Memory.script import probe_hotkey, suggest_suffix_hotkey, get_by_hotkey
         taken = probe_hotkey(proposed)
         if taken is not None and taken.script_id != s.script_id:
             conflict_taken_by = taken
@@ -575,12 +575,12 @@ class JitapApp(App):
             if result:
                 # 用户确认了快捷键（modal 已处理好冲突 / 后缀）
                 try:
-                    from Memory.script import set_hotkey, probe_hotkey
+                    from jitap.Memory.script import set_hotkey, probe_hotkey
                     # 二次 probe 防 race：modal 关闭期间可能别的脚本抢了
                     taken = probe_hotkey(result)
                     if taken is not None and taken.script_id != s.script_id:
                         # 还是冲突 —— 让程序提个后缀
-                        from Memory.script import suggest_suffix_hotkey
+                        from jitap.Memory.script import suggest_suffix_hotkey
                         alt = suggest_suffix_hotkey(taken.hotkey or result)
                         if alt:
                             self.notify(
@@ -915,12 +915,12 @@ class JitapApp(App):
 
     async def _run_command(self, cmd: str) -> None:
         # 业务实现在 TUI/commands.py，这里只做委托。方法名/参数保持稳定。
-        from TUI.commands import run_command
+        from jitap.TUI.commands import run_command
         await run_command(self, cmd)
 
     def _show_exec_log(self, tail: int = 30) -> None:
         """显示执行日志的最近 tail 条。"""
-        from Memory.settings import get_paths
+        from jitap.Memory.settings import get_paths
         log_path = get_paths().data_dir / "exec.log"
         if not log_path.exists():
             self.notify(_t("history.empty"), timeout=2)
@@ -1000,7 +1000,7 @@ class JitapApp(App):
             "  " + _t("help.esc_exec"),
         ]
         try:
-            from Memory.script import get_all
+            from jitap.Memory.script import get_all
             scripts = get_all()
             with_hk = [s for s in scripts if s.hotkey]
             if with_hk:
@@ -1019,7 +1019,7 @@ class JitapApp(App):
         if not q or q.startswith("/"):
             return
         try:
-            from Memory.script import get_all, get_by_hotkey
+            from jitap.Memory.script import get_all, get_by_hotkey
             # 1) hotkey 精确匹配
             s = get_by_hotkey(q)
             if s and s.title != q:
@@ -1105,7 +1105,7 @@ class JitapApp(App):
         _schedule(self._run_command(cmd))
 
     async def _generate_new_script(self, query: str) -> None:
-        from TUI.runtime import generate_new_script
+        from jitap.TUI.runtime import generate_new_script
         await generate_new_script(self, query)
 
     # ======================== 按钮事件 ========================
@@ -1120,45 +1120,45 @@ class JitapApp(App):
             _schedule(self._action_save_to_history())
 
     async def _action_run(self) -> None:
-        from TUI.runtime import run_script
+        from jitap.TUI.runtime import run_script
         await run_script(self)
 
     async def _abort_running(self) -> None:
-        from TUI.runtime import abort_running
+        from jitap.TUI.runtime import abort_running
         await abort_running(self)
 
     def _save_exec_log(self, script, out_text: str, err_text: str, returncode: int) -> None:
-        from TUI.runtime import save_exec_log
+        from jitap.TUI.runtime import save_exec_log
         save_exec_log(self, script, out_text, err_text, returncode)
 
     @staticmethod
     def _rotate_exec_log(log_path, keep: int = 3) -> None:
-        from TUI.runtime import rotate_exec_log
+        from jitap.TUI.runtime import rotate_exec_log
         rotate_exec_log(log_path, keep)
 
     @staticmethod
     def _decode_output(data: bytes) -> str:
-        from TUI.runtime import decode_output
+        from jitap.TUI.runtime import decode_output
         return decode_output(data)
 
     def _action_edit(self) -> None:
-        from TUI.runtime import edit_script
+        from jitap.TUI.runtime import edit_script
         edit_script(self)
 
     def _persist_new_script(self, query: str, code: str, suggested_hotkey: str) -> None:
-        from TUI.runtime import persist_new_script
+        from jitap.TUI.runtime import persist_new_script
         persist_new_script(self, query, code, suggested_hotkey)
 
     def _apply_saved_to_selection(self, saved, code: str, suggested_hotkey: str) -> None:
-        from TUI.runtime import apply_saved_to_selection
+        from jitap.TUI.runtime import apply_saved_to_selection
         apply_saved_to_selection(self, saved, code, suggested_hotkey)
 
     async def _ensure_persisted(self) -> bool:
-        from TUI.runtime import ensure_persisted
+        from jitap.TUI.runtime import ensure_persisted
         return await ensure_persisted(self)
 
     async def _action_save_to_history(self) -> None:
-        from TUI.runtime import save_to_history
+        from jitap.TUI.runtime import save_to_history
         await save_to_history(self)
 
     def _to_input(self) -> None:

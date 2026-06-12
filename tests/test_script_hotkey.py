@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from Memory.script import (
+from jitap.Memory.script import (
     Script,
     clear,
     get_all,
@@ -19,7 +19,7 @@ from Memory.script import (
     update_code,
     increment_use,
 )
-from Memory.seed_scripts import SEED_SCRIPTS
+from jitap.Memory.seed_scripts import SEED_SCRIPTS
 
 
 # ---------- propose_hotkey ----------
@@ -205,7 +205,7 @@ def test_script_dataclass_new_fields():
 
 def test_save_persists_suggested_hotkey(tmp_data_dir):
     """save 接受 suggested_hotkey 并写进 metadata；读回时还原。"""
-    from Memory.script import save, get
+    from jitap.Memory.script import save, get
     s = save("foo", "print(1)", prompt="x", suggested_hotkey="foo")
     assert s.suggested_hotkey == "foo"
     loaded = get(s.script_id)
@@ -215,7 +215,7 @@ def test_save_persists_suggested_hotkey(tmp_data_dir):
 
 def test_probe_hotkey_returns_occupant(tmp_data_dir):
     """probe_hotkey 返回占用者 Script（不写），空键返回 None。"""
-    from Memory.script import save, probe_hotkey, set_hotkey
+    from jitap.Memory.script import save, probe_hotkey, set_hotkey
     s = save("foo", "x")
     set_hotkey(s.script_id, "xy")
     assert probe_hotkey("xy").script_id == s.script_id
@@ -226,7 +226,7 @@ def test_probe_hotkey_returns_occupant(tmp_data_dir):
 
 def test_set_hotkey_overwrites_silently(tmp_data_dir):
     """set_hotkey 直接写，不做冲突检查（旧行为：modal 已处理冲突）。"""
-    from Memory.script import save, set_hotkey, get
+    from jitap.Memory.script import save, set_hotkey, get
     a = save("A", "x")
     b = save("B", "y")
     set_hotkey(a.script_id, "xy")
@@ -237,7 +237,7 @@ def test_set_hotkey_overwrites_silently(tmp_data_dir):
 
 def test_suggest_suffix_hotkey(tmp_data_dir):
     """suggest_suffix_hotkey 返回第一个未占用的 base+数字。"""
-    from Memory.script import save, set_hotkey, suggest_suffix_hotkey
+    from jitap.Memory.script import save, set_hotkey, suggest_suffix_hotkey
     a = save("A", "x")
     set_hotkey(a.script_id, "xy")
     assert suggest_suffix_hotkey("xy") == "xy2"
@@ -249,7 +249,7 @@ def test_suggest_suffix_hotkey(tmp_data_dir):
 
 def test_get_suggested_hotkey_pending(tmp_data_dir):
     """只返回 use_count>=阈值 + 有 AI 建议 + 无 hotkey 的脚本。"""
-    from Memory.script import save, increment_use, get_suggested_hotkey_pending
+    from jitap.Memory.script import save, increment_use, get_suggested_hotkey_pending
     s_no_ai = save("no_ai", "x")
     for _ in range(3):  # use_count=3，到阈值
         increment_use(s_no_ai.script_id)
@@ -268,7 +268,7 @@ def test_get_suggested_hotkey_pending(tmp_data_dir):
 
 def test_get_hotkey_candidates_ai_priority(tmp_data_dir):
     """get_hotkey_candidates 优先返回有 AI 建议的脚本。"""
-    from Memory.script import save, increment_use, get_hotkey_candidates
+    from jitap.Memory.script import save, increment_use, get_hotkey_candidates
     a = save("ai_priority", "x", suggested_hotkey="ap")
     for _ in range(5):
         increment_use(a.script_id)  # use_count=5
@@ -283,7 +283,7 @@ def test_get_hotkey_candidates_ai_priority(tmp_data_dir):
 
 def test_get_top_orders_by_use_count(tmp_data_dir):
     """get_top 应按 use_count 降序，0-use 的按 created_at 降序。"""
-    from Memory import script
+    from jitap.Memory import script
     script.clear()
     s_low = script.save("a_low", "print(1)", prompt="x")
     s_mid = script.save("b_mid", "print(2)", prompt="y")
@@ -302,7 +302,7 @@ def test_get_top_orders_by_use_count(tmp_data_dir):
 
 def test_find_by_title_prefix(tmp_data_dir):
     """find_by_title 大小写不敏感，按前缀匹配。"""
-    from Memory import script
+    from jitap.Memory import script
     script.clear()
     script.save("Hello World", "print()", prompt="")
     script.save("Hello Python", "print()", prompt="")
@@ -318,7 +318,7 @@ def test_find_by_title_prefix(tmp_data_dir):
 
 def test_delete_by_title(tmp_data_dir):
     """delete_by_title 按前缀删除，返回被删的列表。"""
-    from Memory import script
+    from jitap.Memory import script
     script.clear()
     script.save("PDF 合并", "print()", prompt="")
     script.save("PDF 拆分", "print()", prompt="")
@@ -337,7 +337,7 @@ def test_delete_by_title(tmp_data_dir):
 
 def test_propose_hotkey_compact_skips_fillers():
     """compact 模式应跳过常见连接词（的/了/把/...）。"""
-    from Memory.script import propose_hotkey
+    from jitap.Memory.script import propose_hotkey
     # 跳过 "的"
     assert propose_hotkey("的图片缩放", compact=True) == "图片缩放"
     # 跳过 "把"
@@ -355,7 +355,7 @@ def test_propose_hotkey_compact_skips_fillers():
 
 def test_last_seed_error_empty_on_success(tmp_data_dir, fake_chroma):
     """成功 seed 后 last_seed_error 应该是空字符串。"""
-    from Memory.script import last_seed_error
+    from jitap.Memory.script import last_seed_error
     clear()
     seed_if_empty(SEED_SCRIPTS)
     assert last_seed_error() == ""
@@ -363,8 +363,8 @@ def test_last_seed_error_empty_on_success(tmp_data_dir, fake_chroma):
 
 def test_seed_survives_embed_error(tmp_data_dir, monkeypatch):
     """embed 失败时 seed 不应崩，save 也能继续。"""
-    from Memory import script as script_mod
-    from Memory.vector_store import VectorStore
+    from jitap.Memory import script as script_mod
+    from jitap.Memory.vector_store import VectorStore
 
     class _FailChroma:
         def __init__(self):

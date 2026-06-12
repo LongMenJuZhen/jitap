@@ -75,7 +75,7 @@ def _make_fake_vector_store():
     """返回一个 _FakeVectorStore 类，构造时不打 ollama，get_collection 返回 FakeChroma。"""
     class _FakeVectorStore:
         def __init__(self, persist_dir=None, model=None):
-            from Memory.settings import get_config, get_paths
+            from jitap.Memory.settings import get_config, get_paths
             self.persist_dir = persist_dir or get_paths().lib_dir
             self.persist_dir.mkdir(parents=True, exist_ok=True)
             self.embed_model_name = model or get_config().embed_model
@@ -93,7 +93,7 @@ def patch_vector_store(monkeypatch) -> FakeChroma:
     """把 Memory.vector_store.VectorStore 整个短路为内存版本。返回 FakeChroma 类型
     供需要构造特定 fixture 的测试用（普通测试直接用 pytest 的 fake_chroma fixture）。
     """
-    from Memory.vector_store import VectorStore
+    from jitap.Memory.vector_store import VectorStore
     FakeVS = _make_fake_vector_store()
     monkeypatch.setattr(VectorStore, "__init__", FakeVS.__init__)
     monkeypatch.setattr(VectorStore, "get_collection", FakeVS.get_collection)

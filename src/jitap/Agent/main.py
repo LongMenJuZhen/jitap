@@ -17,7 +17,7 @@ from typing import AsyncIterator
 
 from anthropic import Anthropic
 from anthropic.types import Message
-from i18n import t as _t
+from jitap.i18n import t as _t
 
 logger = logging.getLogger(__name__)
 
@@ -87,6 +87,38 @@ def _sanitize_hotkey(raw: str) -> str:
     return _HOTKEY_RE.sub("", raw.lower())[:8]
 
 
+def _inject_pep723(code: str, requirements: list[str]) -> str:
+    """把 requirements 翻译成 PEP 723 inline metadata 块，插到 code 头部。
+
+    - requirements 空 → 不动 code
+    - code 已经含 script 块 → 不重复加（幂等）
+    - 插到文件最前（PEP 723 必须在第一行之前，且必须紧贴）
+    """
+    if not requirements:
+        return code
+    # 幂等：已有 PEP 723 块就不再加
+    if code.lstrip().startswith("# ///"):
+        return code
+    lines = ["# /// script", "# requires-python = \">=3.12\""]
+    deps_toml = ", ".join(f'"{_normalize_req(r)}"' for r in requirements if r.strip())
+    if deps_toml:
+        lines.append(f"# dependencies = [{deps_toml}]")
+    lines.append("# ///")
+    return "\n".join(lines) + "\n\n" + code
+
+
+def _normalize_req(req: str) -> str:
+    """清理 AI 给的包名：去空白、引号、`pip install` 命令前缀。"""
+    r = req.strip().strip('"\'')
+    # `pip install xxx` / `pip i xxx` / `python -m pip install xxx` → 取最后 token
+    parts = r.split()
+    if len(parts) >= 3 and parts[0] == "pip" and parts[1] in ("install", "i"):
+        r = parts[-1]
+    elif len(parts) >= 5 and parts[0] == "python" and parts[2] == "pip" and parts[3] in ("install", "i"):
+        r = parts[-1]
+    return r
+
+
 class Agent:
     """脚本生成代理，调用任何兼容 Anthropic Messages API 的服务。"""
 
@@ -96,7 +128,7 @@ class Agent:
         base_url: str | None = None,
         model: str | None = None,
     ):
-        from Memory.settings import get_config
+        from jitap.Memory.settings import get_config
         cfg = get_config()
         self.api_key = api_key or cfg.llm.api_key
         self.base_url = base_url or cfg.llm.base_url
@@ -131,7 +163,7 @@ class Agent:
         return f"用户请求：{prompt}\n\n请调用 submit_script 工具提交脚本。"
 
     def _inject_user_instruction(self, lib_context: str) -> str:
-        from Memory.settings import get_config
+        from jitap.Memory.settings import get_config
         from pathlib import Path
         path = get_config().prompt_to_inject
         if not path:
@@ -179,10 +211,16 @@ class Agent:
         prompt: str,
         title_fallback: str,
     ) -> ScriptResult:
-        """tool_use input → ScriptResult。处理 title / hotkey 缺失。"""
+        """tool_use input → ScriptResult。处理 title / hotkey 缺失。
+
+        如果 AI 报告了 `requirements`，自动转成 PEP 723 inline metadata
+        块塞到 code 头部——下次 run 时 jitap 会自动建 venv 装包。
+        """
         title = (tool_input.get("title") or "").strip() or title_fallback
         code = tool_input.get("code") or ""
         hotkey = _sanitize_hotkey(tool_input.get("suggested_hotkey") or "")
+        requirements = tool_input.get("requirements") or []
+        code = _inject_pep723(code, requirements)
         return ScriptResult(
             title=title,
             code=code,
@@ -285,7 +323,7 @@ class Agent:
     # ======================== 高级接口（供 TUI 调用） ========================
 
     def search_history(self, query: str, top_k: int = 5) -> list[ScriptResult]:
-        from Memory import script
+        from jitap.Memory import script
         scripts = script.get_related(query)[:top_k]
         return [
             ScriptResult(
@@ -313,7 +351,7 @@ class Agent:
         不允许 thinking + tool_choice=tool 一起）。这里 use_thinking 仅
         留作接口占位，落到 SDK 时**忽略**——tool_use 已能保证结构化。
         """
-        from Memory.lib import LibMemory
+        from jitap.Memory.lib import LibMemory
         lib = LibMemory()
         lib_results = lib.get_lib_memory(query, top_k=top_k)
         names = [d.metadata.get("name", "?") for d in lib_results]

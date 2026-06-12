@@ -9,7 +9,7 @@ pytestmark = pytest.mark.tui  # textual 启动慢 6-7s/个，默认跳过；`pyt
 
 
 def test_hotkey_modal_compose():
-    from TUI.main import HotkeyModal
+    from jitap.TUI.main import HotkeyModal
     modal = HotkeyModal("PDF 提取", 5, "p提")
     assert modal.script_title == "PDF 提取"
     assert modal.use_count == 5
@@ -17,7 +17,7 @@ def test_hotkey_modal_compose():
 
 
 def test_status_bar_update():
-    from TUI.main import StatusBar
+    from jitap.TUI.main import StatusBar
     sb = StatusBar()
     sb.update_state(phase="REVIEW", agent="✓ agent")
     sb.refresh_text()
@@ -28,7 +28,7 @@ def test_status_bar_update():
 
 def test_jitap_app_lazy_agent(tmp_data_dir):
     """JitapApp 默认不构造 agent（避免 import anthropic 阻塞）。"""
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
     app = JitapApp()
     assert app._agent is None
     assert hasattr(app, "_get_agent")  # method
@@ -41,7 +41,7 @@ def test_jitap_app_lazy_agent(tmp_data_dir):
 @pytest.mark.flaky(reruns=3, reruns_delay=0.2)
 def test_modal_yes_dismisses_with_value(tmp_data_dir):
     """HotkeyModal 点 ✅ 后返回用户输入的快捷键。"""
-    from TUI.main import HotkeyModal
+    from jitap.TUI.main import HotkeyModal
     from textual.widgets import Input, Button
 
     async def _run():
@@ -58,12 +58,12 @@ def test_modal_yes_dismisses_with_value(tmp_data_dir):
 
     # 简化：直接验证 dismiss 行为需要 app context，先用 push_screen
     async def _run2():
-        from TUI.main import JitapApp
+        from jitap.TUI.main import JitapApp
         app = JitapApp()
         result = {}
         async with app.run_test() as pilot:
             await pilot.pause()
-            modal = __import__("TUI.main", fromlist=["HotkeyModal"]).HotkeyModal("X", 3, "x")
+            modal = __import__("jitap.TUI.main", fromlist=["HotkeyModal"]).HotkeyModal("X", 3, "x")
             app.push_screen(modal, lambda r: result.update({"r": r}))
             await pilot.pause()
             await pilot.click("#hk-ok")
@@ -79,7 +79,7 @@ def test_modal_yes_dismisses_with_value(tmp_data_dir):
 
 @pytest.mark.flaky(reruns=3, reruns_delay=0.2)
 def test_modal_skip_returns_empty(tmp_data_dir):
-    from TUI.main import JitapApp, HotkeyModal
+    from jitap.TUI.main import JitapApp, HotkeyModal
 
     async def _run():
         app = JitapApp()
@@ -100,7 +100,7 @@ def test_modal_skip_returns_empty(tmp_data_dir):
 
 @pytest.mark.flaky(reruns=3, reruns_delay=0.2)
 def test_modal_later_returns_none(tmp_data_dir):
-    from TUI.main import JitapApp, HotkeyModal
+    from jitap.TUI.main import JitapApp, HotkeyModal
 
     async def _run():
         app = JitapApp()
@@ -121,8 +121,8 @@ def test_modal_later_returns_none(tmp_data_dir):
 
 def test_ask_hotkeys_no_candidate_no_popup(tmp_data_dir):
     """库为空时不应弹 hotkey 弹窗。"""
-    from Memory.script import clear
-    from TUI.main import JitapApp
+    from jitap.Memory.script import clear
+    from jitap.TUI.main import JitapApp
 
     clear()
 
@@ -141,8 +141,8 @@ def test_ask_hotkeys_no_candidate_no_popup(tmp_data_dir):
 
 @pytest.mark.flaky(reruns=3, reruns_delay=0.2)
 def test_ask_hotkeys_with_candidate_pops_modal(tmp_data_dir):
-    from Memory.script import clear, save, increment_use
-    from TUI.main import JitapApp, HotkeyModal
+    from jitap.Memory.script import clear, save, increment_use
+    from jitap.TUI.main import JitapApp, HotkeyModal
 
     clear()
     s = save("频繁脚本", "x")
@@ -156,7 +156,7 @@ def test_ask_hotkeys_with_candidate_pops_modal(tmp_data_dir):
             app._ask_hotkeys()
             await pilot.pause()
             # 顶上的 screen 应该是 HotkeyModal
-            from TUI.main import HotkeyModal as HM
+            from jitap.TUI.main import HotkeyModal as HM
             assert isinstance(app.screen, HM)
             await pilot.click("#hk-later")
             await pilot.pause()
@@ -167,7 +167,7 @@ def test_ask_hotkeys_with_candidate_pops_modal(tmp_data_dir):
 
 def test_welcome_modal_compose():
     """WelcomeModal 能正常 compose。"""
-    from TUI.screens import WelcomeModal, should_show_welcome
+    from jitap.TUI.screens import WelcomeModal, should_show_welcome
     modal = WelcomeModal()
     # 至少有标题 widget
     assert modal is not None
@@ -175,7 +175,7 @@ def test_welcome_modal_compose():
 
 def test_welcome_flag_persists(tmp_data_dir):
     """should_show_welcome + mark_welcome_shown 配套。"""
-    from TUI.screens import should_show_welcome, mark_welcome_shown
+    from jitap.TUI.screens import should_show_welcome, mark_welcome_shown
     # tmp_data_dir 是 conftest 提供的，第一次应该 show
     # 实际上因为 tmp_data_dir 每次测试都是新的，welcome_shown flag 不存在
     assert should_show_welcome() is True
@@ -185,7 +185,7 @@ def test_welcome_flag_persists(tmp_data_dir):
 
 def test_exec_log_rotation(tmp_data_dir):
     """_rotate_exec_log 能正确滚动。"""
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
     from pathlib import Path
     log_path = tmp_data_dir / "exec.log"
     log_path.write_text("old content " * 10000, encoding="utf-8")  # ~140KB
@@ -198,8 +198,8 @@ def test_exec_log_rotation(tmp_data_dir):
 
 def test_save_exec_log_triggers_rotation(tmp_data_dir, tmp_path, monkeypatch):
     """_save_exec_log 在 log 太大时自动轮转。"""
-    from TUI.main import JitapApp
-    from Memory import settings
+    from jitap.TUI.main import JitapApp
+    from jitap.Memory import settings
     # 把 get_paths 替换成返回 tmp_path 的版本
     monkeypatch.setattr(
         settings, "get_paths",
@@ -213,7 +213,7 @@ def test_save_exec_log_triggers_rotation(tmp_data_dir, tmp_path, monkeypatch):
     log_path = tmp_path / "exec.log"
     log_path.write_text("x" * 1_500_000, encoding="utf-8")  # 1.5MB > 1MB
     app = JitapApp()
-    from Agent.main import ScriptResult
+    from jitap.Agent.main import ScriptResult
     s = ScriptResult(title="t", code="print()", script_id="x")
     app._save_exec_log(s, "out", "err", 0)
     assert (tmp_path / "exec.log.1").exists()
@@ -222,11 +222,11 @@ def test_save_exec_log_triggers_rotation(tmp_data_dir, tmp_path, monkeypatch):
 
 def test_search_debounce_runs(tmp_data_dir):
     """防抖搜索能跑通（不崩）。"""
-    from Memory.script import clear, save
+    from jitap.Memory.script import clear, save
     clear()
     save("PDF 提取", "print()", prompt="")
 
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
     app = JitapApp()
     async def run():
         async with app.run_test() as pilot:
@@ -243,11 +243,11 @@ def test_search_debounce_runs(tmp_data_dir):
 
 def test_do_search_with_agent(tmp_data_dir):
     """_do_search 在 agent 就绪时跑通。"""
-    from Memory.script import clear, save
+    from jitap.Memory.script import clear, save
     clear()
     save("PDF 提取", "print()", prompt="")
 
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
     app = JitapApp()
     # 强制 agent 就绪
     app._agent_ready = True
@@ -263,10 +263,10 @@ def test_do_search_with_agent(tmp_data_dir):
 
 def test_save_to_history_preserves_fields(tmp_data_dir, fake_chroma):
     """_action_save_to_history 应保留 hotkey / favorited / use_count 等字段。"""
-    from Memory.script import clear, get_all, find_by_title
-    from Agent.main import ScriptResult
+    from jitap.Memory.script import clear, get_all, find_by_title
+    from jitap.Agent.main import ScriptResult
     # on_mount 会自动 seed，所以最后再清
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
     app = JitapApp()
     async def run():
         async with app.run_test() as pilot:
@@ -284,7 +284,7 @@ def test_save_to_history_preserves_fields(tmp_data_dir, fake_chroma):
     # 清掉 seed，只看我们测试加的
     clear()
     # 但 clear 也清了我们的脚本！先 add 一个新的
-    from Memory.script import save
+    from jitap.Memory.script import save
     saved = save("我的测试脚本", "print()", prompt="")
     assert saved.title == "我的测试脚本"
 
@@ -312,14 +312,14 @@ def test_save_to_history_preserves_fields(tmp_data_dir, fake_chroma):
 @pytest.mark.flaky(reruns=4, reruns_delay=0.3)
 def test_confirm_selection_hotkey_autorun(tmp_data_dir):
     """输入与 hotkey 完全匹配 + Enter → 直接跳过 REVIEW 跑（一步到位）。"""
-    from Memory.script import clear, save, set_hotkey
-    from TUI.main import JitapApp
-    from Agent.main import ScriptResult
+    from jitap.Memory.script import clear, save, set_hotkey
+    from jitap.TUI.main import JitapApp
+    from jitap.Agent.main import ScriptResult
 
     clear()
     s = save("列出当前目录", "print('hi')", prompt="列当前目录")
     set_hotkey(s.script_id, "列当")
-    from Memory.script import get
+    from jitap.Memory.script import get
     s = get(s.script_id)
 
     async def _run():
@@ -350,17 +350,17 @@ def test_confirm_selection_hotkey_autorun(tmp_data_dir):
 
     asyncio.run(_run())
     # 不留余数据避免下一个测试被干扰
-    from Memory.script import clear
+    from jitap.Memory.script import clear
     clear()
 
 
 @pytest.mark.flaky(reruns=2, reruns_delay=0.3)
 def test_confirm_selection_no_autorun_when_not_top(tmp_data_dir):
     """顶选不是 hotkey 匹配 → 不走一步执行，进入常规 REVIEW。"""
-    from Memory.script import clear, save, set_hotkey
-    from TUI.main import JitapApp
-    from Agent.main import ScriptResult
-    from TUI.main import Phase
+    from jitap.Memory.script import clear, save, set_hotkey
+    from jitap.TUI.main import JitapApp
+    from jitap.Agent.main import ScriptResult
+    from jitap.TUI.main import Phase
 
     clear()
     s1 = save("脚本 A", "print(1)", prompt="一个脚本")
@@ -405,13 +405,13 @@ def test_confirm_selection_enter_runs_history_script(tmp_data_dir, fake_chroma):
 
     锁住规约：Tab=REVIEW, Enter=run。
     """
-    from Memory.script import clear, save, _patch_metadata
+    from jitap.Memory.script import clear, save, _patch_metadata
     clear()
     s1 = save("选中的脚本", "print('s1')", prompt="x")
     _patch_metadata(s1.script_id, {"hotkey": "a键"})
 
-    from Agent.main import ScriptResult
-    from TUI.main import JitapApp, Phase
+    from jitap.Agent.main import ScriptResult
+    from jitap.TUI.main import JitapApp, Phase
 
     app = JitapApp()
 
@@ -440,7 +440,7 @@ def test_confirm_selection_enter_runs_history_script(tmp_data_dir, fake_chroma):
 def test_on_input_submitted_dispatches_slash_command(tmp_data_dir):
     """on_input_submitted: 输入 /xxx 走 _run_command（不只候选确认）。"""
     from unittest.mock import MagicMock
-    from TUI.main import JitapApp, Input
+    from jitap.TUI.main import JitapApp, Input
 
     async def _run():
         app = JitapApp()

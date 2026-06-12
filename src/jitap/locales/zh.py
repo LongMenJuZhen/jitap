@@ -214,6 +214,7 @@ MESSAGES = {
 
     # ===== 执行 =====
     "exec.running": ">>> 正在执行...",
+    "exec.installing_deps": "正在装 {n} 个依赖（首次 ~1-2 分钟，缓存到 {py}）...",
     "exec.timeout": "⏱ 执行超时 (>30s)",
     "exec.success": "✅ 执行成功",
     "exec.fail_fmt": "❌ 执行失败 (exit {code})",

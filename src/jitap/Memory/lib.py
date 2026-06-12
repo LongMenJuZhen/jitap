@@ -15,7 +15,7 @@ from pathlib import Path
 from urllib.request import Request, urlopen
 
 from langchain_core.documents import Document
-from Memory.vector_store import VectorStore, get_vector_store
+from jitap.Memory.vector_store import VectorStore, get_vector_store
 
 logger = logging.getLogger(__name__)
 
@@ -92,7 +92,7 @@ class LibMemory:
 
     @property
     def prefer_packages(self) -> set[str]:
-        from Memory.settings import get_config
+        from jitap.Memory.settings import get_config
         pkgs = get_config().prefer_packages
         # Dynaconf 可能返回 list
         if isinstance(pkgs, (set, frozenset)):

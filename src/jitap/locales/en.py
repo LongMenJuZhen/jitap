@@ -94,6 +94,7 @@ MESSAGES = {
     "exec.log.fail": "Write log failed: {err}",
     "exec.not_running": "No script is running",
     "exec.running": ">>> Running...",
+    "exec.installing_deps": "Installing {n} deps (first run ~1-2 min, cached at {py})...",
     "exec.success": "✅ Executed successfully",
     "exec.summarize.deprecation": "⚠️ deprecation warning present",
     "exec.summarize.fail": "❌ Failed (exit {code}). Error: 「{err}」",

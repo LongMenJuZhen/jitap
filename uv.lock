@@ -1217,7 +1217,7 @@ wheels = [
 [[package]]
 name = "jitap"
 version = "0.5.2"
-source = { virtual = "." }
+source = { editable = "." }
 dependencies = [
     { name = "anthropic" },
     { name = "chroma" },

@@ -4,8 +4,8 @@ from __future__ import annotations
 
 from langchain_core.documents import Document
 
-from Memory.lib import LibMemory
-from Memory.vector_store import VectorStore
+from jitap.Memory.lib import LibMemory
+from jitap.Memory.vector_store import VectorStore
 
 
 def _fake_readme(name: str, version: str, summary: str, body: str) -> Document:
@@ -16,8 +16,8 @@ def _fake_readme(name: str, version: str, summary: str, body: str) -> Document:
 
 
 def test_package_index_writes_and_searches(tmp_data_dir, fake_chroma):
-    from Memory.lib import LibMemory
-    from Memory.vector_store import VectorStore
+    from jitap.Memory.lib import LibMemory
+    from jitap.Memory.vector_store import VectorStore
     store = VectorStore()
     vdb = store.get_collection("package_index")
     docs = [
@@ -37,7 +37,7 @@ def test_package_index_writes_and_searches(tmp_data_dir, fake_chroma):
 
 
 def test_script_store_roundtrip(tmp_data_dir, fake_chroma):
-    from Memory.script import save, get_related
+    from jitap.Memory.script import save, get_related
     save(title="PDF 提取", code="import pypdf", prompt="从 PDF 提取文字")
     save(title="图片缩放", code="from PIL import Image", prompt="缩放图片")
     results = get_related("PDF 文字")

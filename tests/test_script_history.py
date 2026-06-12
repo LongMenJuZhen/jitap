@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from Memory.script import get, get_all, get_related, save, remove, increment_use, update_code, clear
+from jitap.Memory.script import get, get_all, get_related, save, remove, increment_use, update_code, clear
 
 
 def test_save_and_get(tmp_data_dir):

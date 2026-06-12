@@ -13,10 +13,11 @@ from pathlib import Path
 
 import pytest
 
-# 让根目录的 jitap 包可导入
-ROOT = Path(__file__).resolve().parent.parent
-sys.path.insert(0, str(ROOT))
-os.environ.setdefault("PYTHONPATH", str(ROOT))
+# 兜底：源码树直跑（没 `pip install -e .`）时把 src/ 塞进 sys.path。
+# CI 必须 `pip install -e .`，这一段只是给"不读 README 的人"保底。
+_SRC = Path(__file__).resolve().parent.parent / "src"
+if _SRC.is_dir() and str(_SRC) not in sys.path:
+    sys.path.insert(0, str(_SRC))
 
 TEST_EMBED_MODEL = os.environ.get("JITAP_TEST_EMBED_MODEL", "nomic-embed-text")
 
@@ -34,7 +35,7 @@ def _isolate_settings(monkeypatch, tmp_path):
     data_dir.mkdir(parents=True, exist_ok=True)
     config_dir.mkdir(parents=True, exist_ok=True)
 
-    from Memory import settings as settings_mod
+    from jitap.Memory import settings as settings_mod
     monkeypatch.setattr(
         settings_mod,
         "get_paths",
@@ -43,17 +44,17 @@ def _isolate_settings(monkeypatch, tmp_path):
     monkeypatch.setenv("JITAP_EMBED_MODEL", TEST_EMBED_MODEL)
 
     # 重置单例 + i18n 回到 zh（避免 /lang en 测试漏出来影响后续中文断言）
-    import Memory.vector_store as vs_mod
-    import i18n
+    import jitap.Memory.vector_store as vs_mod
+    import jitap.i18n
     settings_mod._cfg = None
     vs_mod._vector_store = None
-    i18n.set_lang("zh")
+    jitap.i18n.set_lang("zh")
 
     yield data_dir
 
     settings_mod._cfg = None
     vs_mod._vector_store = None
-    i18n.set_lang("zh")
+    jitap.i18n.set_lang("zh")
 
 
 @pytest.fixture

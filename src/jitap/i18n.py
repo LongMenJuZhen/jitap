@@ -3,10 +3,10 @@
 locale 文件放 `locales/<lang>.py`，每个文件是 `MESSAGES: dict[str, str]`。
 
 用法：
-    from i18n import t
+    from jitap.i18n import t
     notify(t("script.saved", title="foo"))
 
-    from i18n import set_lang
+    from jitap.i18n import set_lang
     set_lang("en")
 
 占位符语法：Python str.format。例："已删除 {n} 个" → "Deleted {n}"

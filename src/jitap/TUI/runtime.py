@@ -13,11 +13,11 @@ import subprocess
 import tempfile
 from typing import TYPE_CHECKING, Any
 
-from i18n import t as _t
+from jitap.i18n import t as _t
 from textual.widgets import Static
 
 if TYPE_CHECKING:
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
 
 
 def _schedule(coro: Any) -> None:
@@ -36,7 +36,7 @@ async def generate_new_script(app: "JitapApp", query: str) -> None:
         return
 
     app.log(f"[TUI] _generate_new_script start: {query!r}")
-    from TUI.main import Phase
+    from jitap.TUI.main import Phase
     app.phase = Phase.REVIEW
     app.query_one("#code-content", Static).update("")
     app.notify(_t("ai.generating"), timeout=3)
@@ -44,7 +44,7 @@ async def generate_new_script(app: "JitapApp", query: str) -> None:
     agent = app._get_agent()
     app.log(f"[TUI] agent ready={agent is not None} model={getattr(agent, 'model', '?')}")
 
-    from Agent.main import (
+    from jitap.Agent.main import (
         TAG_CODE, TAG_HOTKEY, TAG_LIB_CONTEXT, TAG_THINKING, TAG_THINKING_START, TAG_TITLE,
     )
     code = ""
@@ -86,14 +86,19 @@ async def generate_new_script(app: "JitapApp", query: str) -> None:
 # ======================== 执行 / 中断 ========================
 
 async def run_script(app: "JitapApp") -> None:
-    """执行脚本 → EXEC 阶段。is_new=True 时先 ensure_persisted。"""
+    """执行脚本 → EXEC 阶段。is_new=True 时先 ensure_persisted。
+
+    解释器选择：
+    1. 脚本有 PEP 723 dependencies → 自动建/复用 venv 装包，venv python 跑
+    2. 否则 → sys.executable（跟 TUI 同 venv）
+    """
     if app.selected_script is None:
         return
 
     if app.selected_script.is_new and not await ensure_persisted(app):
         return
 
-    from TUI.main import Phase
+    from jitap.TUI.main import Phase
     app.phase = Phase.EXEC
     app.code_folded = True
 
@@ -108,17 +113,30 @@ async def run_script(app: "JitapApp") -> None:
 
     if app.selected_script.script_id:
         try:
-            from Memory.script import increment_use
+            from jitap.Memory.script import increment_use
             increment_use(app.selected_script.script_id)
         except Exception:
             pass
+
+    # 选解释器（PEP 723 自动装）
+    try:
+        python, prep_msg = await _select_python_interpreter(app, app.selected_script.code)
+    except Exception as e:
+        log_widget.update(f"[bold red]{_t('exec.exception_marker', err=e)}[/bold red]")
+        try:
+            os.unlink(tmp_path)
+        except OSError:
+            pass
+        return
+    if prep_msg:
+        log_widget.update(f"[yellow]{_t('exec.running')}[/yellow]\n[dim]{prep_msg}[/dim]")
 
     out_text = ""
     err_text = ""
     proc = None
     try:
         proc = await asyncio.create_subprocess_exec(
-            "python", tmp_path,
+            python, tmp_path,
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.PIPE,
         )
@@ -138,7 +156,7 @@ async def run_script(app: "JitapApp") -> None:
         out_text = decode_output(stdout)
         err_text = decode_output(stderr)
 
-        from TUI.main import _summarize_output
+        from jitap.TUI.main import _summarize_output
         if proc.returncode == 0:
             output = out_text or _t("exec.no_output")
             summary = _summarize_output(out_text, err_text, proc.returncode)
@@ -159,6 +177,35 @@ async def run_script(app: "JitapApp") -> None:
         except OSError:
             pass
         save_exec_log(app, app.selected_script, out_text, err_text, proc.returncode if proc else -1)
+
+
+async def _select_python_interpreter(app: "JitapApp", code: str) -> tuple[str, str]:
+    """根据脚本的 PEP 723 metadata 选解释器。
+
+    返回 (python 路径, 准备阶段的提示信息)。提示信息用于 UI 显示「正在装 xxx」。
+    """
+    from jitap.Memory.pep723 import parse_pep723
+    meta = parse_pep723(code)
+    if meta is None or not meta.dependencies:
+        # 没 metadata 块或没 dependencies → 用 TUI 自己的解释器
+        import sys as _sys
+        return _sys.executable, ""
+
+    deps = meta.dependencies
+    from jitap.Memory.runtime_venv import ensure_venv, venv_path_for
+    info = venv_path_for(deps, meta.requires_python)
+    prep_msg = ""
+    if info.needs_install:
+        prep_msg = _t(
+            "exec.installing_deps",
+            n=len(deps),
+            py=info.path.name,
+        )
+        # 装包是 IO 重活，丢线程池防 TUI 卡死
+        from jitap.TUI.main import _schedule
+        app.notify(prep_msg, timeout=2)
+        await ensure_venv(deps, meta.requires_python)
+    return str(info.python), prep_msg
 
 
 async def abort_running(app: "JitapApp") -> None:
@@ -199,7 +246,7 @@ def edit_script(app: "JitapApp") -> None:
 def persist_new_script(app: "JitapApp", query: str, code: str, suggested_hotkey: str) -> None:
     """把 AI 刚生成的脚本落库（默认自动落库）。失败时降级 is_new=True。"""
     try:
-        from Memory.script import save
+        from jitap.Memory.script import save
         title = query[:20] + ("..." if len(query) > 20 else "")
         saved = save(
             title=title or _t("common.unnamed"),
@@ -210,7 +257,7 @@ def persist_new_script(app: "JitapApp", query: str, code: str, suggested_hotkey:
         apply_saved_to_selection(app, saved, code, suggested_hotkey)
     except Exception as e:
         app.log(f"[TUI] auto-save failed: {type(e).__name__}: {e}")
-        from Agent.main import ScriptResult
+        from jitap.Agent.main import ScriptResult
         app.selected_script = ScriptResult(
             title=_t("ai.new_title", q=query[:20] + ('...' if len(query) > 20 else '')),
             code=code,
@@ -222,7 +269,7 @@ def persist_new_script(app: "JitapApp", query: str, code: str, suggested_hotkey:
 
 def apply_saved_to_selection(app: "JitapApp", saved: Any, code: str, suggested_hotkey: str) -> None:
     """用 save() 返回的 Script 同步 selected_script 到「已持久化」状态。"""
-    from Agent.main import ScriptResult
+    from jitap.Agent.main import ScriptResult
     app.selected_script = ScriptResult(
         title=saved.title,
         code=code,
@@ -244,7 +291,7 @@ async def ensure_persisted(app: "JitapApp") -> bool:
     if s is None or not s.is_new:
         return s is not None
     try:
-        from Memory.script import save
+        from jitap.Memory.script import save
         title = s.title
         for prefix in (_t("ai.title_prefix_new"), _t("ai.title_prefix_robot"), _t("ai.title_prefix_ai")):
             if title.startswith(prefix):
@@ -285,7 +332,7 @@ def save_exec_log(
 ) -> None:
     """把执行结果落到用户数据目录下的 exec.log。自动轮转。"""
     try:
-        from Memory.settings import get_paths
+        from jitap.Memory.settings import get_paths
         log_path = get_paths().data_dir / "exec.log"
         log_path.parent.mkdir(parents=True, exist_ok=True)
         # 写前：size 兜底（>1MB 直接 rotate）

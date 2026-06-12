@@ -9,7 +9,7 @@ pytestmark = pytest.mark.tui  # 全是 _run_command 启动 TUI，6s/个
 
 
 async def _run_command(cmd: str):
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
     app = JitapApp()
     async with app.run_test() as pilot:
         await pilot.pause()
@@ -19,15 +19,15 @@ async def _run_command(cmd: str):
 
 
 def test_export_empty(tmp_data_dir):
-    from Memory.script import clear
+    from jitap.Memory.script import clear
     clear()
     app = asyncio.run(_run_command("/export"))
     assert app is not None
 
 
 def test_export_with_scripts(tmp_data_dir):
-    from Memory.script import clear, save
-    from Memory.settings import get_paths
+    from jitap.Memory.script import clear, save
+    from jitap.Memory.settings import get_paths
     clear()
     save("foo", "print(1)", "foo prompt")
     save("bar", "print(2)", "bar prompt")
@@ -47,8 +47,8 @@ def test_import_nonexistent(tmp_data_dir):
 
 
 def test_import_export_roundtrip(tmp_data_dir):
-    from Memory.script import clear, save, get_all
-    from Memory.settings import get_paths
+    from jitap.Memory.script import clear, save, get_all
+    from jitap.Memory.settings import get_paths
     import json
     clear()
     save("a", "x", "prompt a")
@@ -67,7 +67,7 @@ def test_history_empty(tmp_data_dir):
 
 
 def test_history_with_log(tmp_data_dir):
-    from Memory.settings import get_paths
+    from jitap.Memory.settings import get_paths
     from datetime import datetime
     log = get_paths().data_dir / "exec.log"
     log.parent.mkdir(parents=True, exist_ok=True)
@@ -91,7 +91,7 @@ def test_rename_no_arg(tmp_data_dir):
 
 def test_rename_via_metadata(tmp_data_dir):
     """\u624b\u52a8\u6539\u540d\uff0c\u907f\u514d TUI query_one \u4f9d\u8d56\u3002"""
-    from Memory.script import clear, save, get, _patch_metadata
+    from jitap.Memory.script import clear, save, get, _patch_metadata
     clear()
     s = save("old", "x")
     assert _patch_metadata(s.script_id, {"title": "newname"})
@@ -101,10 +101,10 @@ def test_rename_via_metadata(tmp_data_dir):
 
 async def _run_command_with_seed(scripts_to_seed):
     """seed 一批脚本后跑命令。"""
-    from Memory.script import save
+    from jitap.Memory.script import save
     for title, code in scripts_to_seed:
         save(title, code, prompt=title)
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
     app = JitapApp()
     async with app.run_test() as pilot:
         await pilot.pause()
@@ -115,14 +115,14 @@ async def _run_command_with_seed(scripts_to_seed):
 
 def test_top_command(tmp_data_dir):
     """/top 列出最常用脚本。"""
-    from Memory.script import clear, save, increment_use
+    from jitap.Memory.script import clear, save, increment_use
     clear()
     s1 = save("热门脚本", "print(1)", prompt="hot")
     s2 = save("冷门脚本", "print(2)", prompt="cold")
     for _ in range(3):
         increment_use(s1.script_id)
 
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
     app = JitapApp()
     async def run():
         async with app.run_test() as pilot:
@@ -135,7 +135,7 @@ def test_top_command(tmp_data_dir):
 
 def test_docs_command(tmp_data_dir):
     """/docs 读 README 头部。"""
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
     app = JitapApp()
     async def run():
         async with app.run_test() as pilot:
@@ -147,7 +147,7 @@ def test_docs_command(tmp_data_dir):
 
 def test_clean_command_no_log(tmp_data_dir):
     """/clean 在没有 exec.log 时不崩。"""
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
     app = JitapApp()
     async def run():
         async with app.run_test() as pilot:
@@ -159,9 +159,9 @@ def test_clean_command_no_log(tmp_data_dir):
 
 def test_delete_unknown(tmp_data_dir):
     """/delete 没匹配时不崩。"""
-    from Memory.script import clear
+    from jitap.Memory.script import clear
     clear()
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
     app = JitapApp()
     async def run():
         async with app.run_test() as pilot:
@@ -174,10 +174,10 @@ def test_delete_unknown(tmp_data_dir):
 @pytest.mark.flaky(reruns=3, reruns_delay=0.2)
 def test_delete_command_via_run(tmp_data_dir):
     """/delete 走 push_screen 二次确认；测试只验证不崩。"""
-    from Memory.script import clear, save
+    from jitap.Memory.script import clear, save
     clear()
     save("PDF 合并", "print()", prompt="")
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
     app = JitapApp()
     async def run():
         async with app.run_test() as pilot:
@@ -192,20 +192,20 @@ def test_delete_command_via_run(tmp_data_dir):
                 pass
     asyncio.run(run())
     # 取消的话脚本还在
-    from Memory.script import get_all
+    from jitap.Memory.script import get_all
     assert len(get_all()) == 1
 
 
 @pytest.mark.flaky(reruns=3, reruns_delay=0.2)
 def test_delete_by_prefix_via_api(tmp_data_dir):
     """/delete 走 push_screen 二次确认；点确认后真删。"""
-    from Memory.script import clear, save
+    from jitap.Memory.script import clear, save
     clear()
     save("PDF 合并", "print()", prompt="")
     save("PDF 拆分", "print()", prompt="")
     save("Word 转 PDF", "print()", prompt="")
 
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
     app = JitapApp()
     async def run():
         async with app.run_test() as pilot:
@@ -216,7 +216,7 @@ def test_delete_by_prefix_via_api(tmp_data_dir):
             await pilot.click("#cf-yes")
             await pilot.pause()
     asyncio.run(run())
-    from Memory.script import get_all
+    from jitap.Memory.script import get_all
     remaining = get_all()
     assert len(remaining) == 1
     assert remaining[0].title == "Word 转 PDF"
@@ -225,12 +225,12 @@ def test_delete_by_prefix_via_api(tmp_data_dir):
 
 def test_bookmarks_alias(tmp_data_dir):
     """/bookmarks 是 /favorites 的别名。"""
-    from Memory.script import clear, save, toggle_favorite
+    from jitap.Memory.script import clear, save, toggle_favorite
     clear()
     s1 = save("收藏的脚本", "print()", prompt="")
     toggle_favorite(s1.script_id)
 
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
     app = JitapApp()
     async def run():
         async with app.run_test() as pilot:
@@ -242,7 +242,7 @@ def test_bookmarks_alias(tmp_data_dir):
 
 def test_log_command(tmp_data_dir):
     """/log 命令应能跑通。"""
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
     app = JitapApp()
     async def run():
         async with app.run_test() as pilot:
@@ -254,7 +254,7 @@ def test_log_command(tmp_data_dir):
 
 def test_log_invalid_n(tmp_data_dir):
     """/log N 收到非数字应警告。"""
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
     app = JitapApp()
     async def run():
         async with app.run_test() as pilot:
@@ -266,7 +266,7 @@ def test_log_invalid_n(tmp_data_dir):
 
 def test_show_exec_log_empty(tmp_data_dir):
     """_show_exec_log 在日志空时不崩。"""
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
     app = JitapApp()
     async def run():
         async with app.run_test() as pilot:
@@ -278,7 +278,7 @@ def test_show_exec_log_empty(tmp_data_dir):
 
 def test_ctrl_l_clears_exec_log_view(tmp_data_dir):
     """Ctrl+L 清空执行日志视图 widget。"""
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
     from textual.widgets import Static
     app = JitapApp()
     async def run():
@@ -297,8 +297,8 @@ def test_ctrl_l_clears_exec_log_view(tmp_data_dir):
 
 def test_show_exec_log_with_content(tmp_data_dir):
     """_show_exec_log 在有内容时也能跑。"""
-    from TUI.main import JitapApp
-    from Memory.settings import get_paths
+    from jitap.TUI.main import JitapApp
+    from jitap.Memory.settings import get_paths
     # 写一个伪日志
     log_path = get_paths().data_dir / "exec.log"
     log_path.write_text(
@@ -318,13 +318,13 @@ def test_show_exec_log_with_content(tmp_data_dir):
 
 def test_untag_by_hotkey(tmp_data_dir):
     """/untag 按 hotkey 清除。"""
-    from Memory.script import clear, save, set_hotkey, get_by_hotkey
+    from jitap.Memory.script import clear, save, set_hotkey, get_by_hotkey
     clear()
     s1 = save("PDF 提取", "print()", prompt="")
     set_hotkey(s1.script_id, "pdf")
     assert get_by_hotkey("pdf") is not None
 
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
     app = JitapApp()
     async def run():
         async with app.run_test() as pilot:
@@ -338,13 +338,13 @@ def test_untag_by_hotkey(tmp_data_dir):
 
 def test_untag_by_title_prefix(tmp_data_dir):
     """/untag 按标题前缀清除。"""
-    from Memory.script import clear, save, set_hotkey, get_by_hotkey
+    from jitap.Memory.script import clear, save, set_hotkey, get_by_hotkey
     clear()
     s1 = save("PDF 提取", "print()", prompt="")
     set_hotkey(s1.script_id, "pdf")
     assert get_by_hotkey("pdf") is not None
 
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
     app = JitapApp()
     async def run():
         async with app.run_test() as pilot:
@@ -358,9 +358,9 @@ def test_untag_by_title_prefix(tmp_data_dir):
 
 def test_untag_unknown(tmp_data_dir):
     """/untag 没匹配时不崩。"""
-    from Memory.script import clear
+    from jitap.Memory.script import clear
     clear()
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
     app = JitapApp()
     async def run():
         async with app.run_test() as pilot:
@@ -372,7 +372,7 @@ def test_untag_unknown(tmp_data_dir):
 
 def test_untag_no_arg(tmp_data_dir):
     """/untag 不带参数应警告。"""
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
     app = JitapApp()
     async def run():
         async with app.run_test() as pilot:
@@ -384,14 +384,14 @@ def test_untag_no_arg(tmp_data_dir):
 
 
 def test_dup_by_hotkey(tmp_data_dir):
-    from i18n import t as _i18n_t
+    from jitap.i18n import t as _i18n_t
     """/dup 按快捷键复制。"""
-    from Memory.script import clear, save, set_hotkey, get_by_hotkey, get_all
+    from jitap.Memory.script import clear, save, set_hotkey, get_by_hotkey, get_all
     clear()
     s1 = save("PDF 提取", "print(1)", prompt="原 prompt")
     set_hotkey(s1.script_id, "pdf")
 
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
     app = JitapApp()
     async def run():
         async with app.run_test() as pilot:
@@ -406,13 +406,13 @@ def test_dup_by_hotkey(tmp_data_dir):
 
 
 def test_dup_by_title(tmp_data_dir):
-    from i18n import t as _i18n_t
+    from jitap.i18n import t as _i18n_t
     """/dup 按标题复制。"""
-    from Memory.script import clear, save, get_all
+    from jitap.Memory.script import clear, save, get_all
     clear()
     save("Hello", "print()", prompt="")
 
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
     app = JitapApp()
     async def run():
         async with app.run_test() as pilot:
@@ -428,7 +428,7 @@ def test_dup_by_title(tmp_data_dir):
 
 def test_dup_unknown(tmp_data_dir):
     """/dup 没匹配时不崩。"""
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
     app = JitapApp()
     async def run():
         async with app.run_test() as pilot:
@@ -440,7 +440,7 @@ def test_dup_unknown(tmp_data_dir):
 
 def test_dup_no_arg(tmp_data_dir):
     """/dup 不带参数应警告。"""
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
     app = JitapApp()
     async def run():
         async with app.run_test() as pilot:
@@ -453,7 +453,7 @@ def test_dup_no_arg(tmp_data_dir):
 
 def test_lang_show_current(tmp_data_dir):
     """/lang 不带参数应显示当前语言。"""
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
     app = JitapApp()
     async def run():
         async with app.run_test() as pilot:
@@ -465,7 +465,7 @@ def test_lang_show_current(tmp_data_dir):
 
 def test_lang_switch_to_en(tmp_data_dir):
     """/lang en 应切换到英文。"""
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
     app = JitapApp()
     async def run():
         async with app.run_test() as pilot:
@@ -473,7 +473,7 @@ def test_lang_switch_to_en(tmp_data_dir):
             await app._run_command("/lang en")
             await pilot.pause()
             # 验证 _t 已经是英文
-            from i18n import get_lang
+            from jitap.i18n import get_lang
             assert get_lang() == "en"
             # 切回 zh
             await app._run_command("/lang zh")
@@ -484,7 +484,7 @@ def test_lang_switch_to_en(tmp_data_dir):
 
 def test_lang_unknown(tmp_data_dir):
     """/lang fr 应提示未知。"""
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
     app = JitapApp()
     async def run():
         async with app.run_test() as pilot:
@@ -496,9 +496,7 @@ def test_lang_unknown(tmp_data_dir):
 
 def test_i18n_translate_basic():
     """i18n.t 应能根据当前语言返回正确字符串。"""
-    import sys
-    sys.path.insert(0, r"D:\codes\jitap")
-    from i18n import t, set_lang
+    from jitap.i18n import t, set_lang
     set_lang("zh")
     zh_result = t("hotkey.title")
     assert "脚本" in zh_result or "频繁" in zh_result or len(zh_result) > 5
@@ -514,7 +512,7 @@ def test_i18n_translate_basic():
 
 def test_i18n_keys_aligned():
     """zh / en / ja 的 key 集必须完全一致。"""
-    from locales import zh, en, ja
+    from jitap.locales import zh, en, ja
     zh_keys = set(zh.MESSAGES.keys())
     en_keys = set(en.MESSAGES.keys())
     ja_keys = set(ja.MESSAGES.keys())
@@ -564,7 +562,7 @@ def test_i18n_no_chinese_in_english():
 
 def test_i18n_description_translates(tmp_data_dir):
     """description.use_count 跟当前语言走。"""
-    from i18n import t, set_lang
+    from jitap.i18n import t, set_lang
     set_lang("zh")
     assert "用了" in t("description.use_count", n=3)
     set_lang("en")
@@ -574,7 +572,7 @@ def test_i18n_description_translates(tmp_data_dir):
 
 def test_i18n_exec_markers_translate():
     """exec.*_marker 跟当前语言走。"""
-    from i18n import t, set_lang
+    from jitap.i18n import t, set_lang
     set_lang("zh")
     assert "成功" in t("exec.success_marker")
     set_lang("en")
@@ -584,8 +582,8 @@ def test_i18n_exec_markers_translate():
 
 def test_i18n_safety_findings_translate():
     """format_findings 跟当前语言走。"""
-    from i18n import set_lang
-    from Memory.safety import format_findings
+    from jitap.i18n import set_lang
+    from jitap.Memory.safety import format_findings
     set_lang("zh")
     out = format_findings([])
     assert "未发现" in out

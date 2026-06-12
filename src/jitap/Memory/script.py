@@ -32,7 +32,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from langchain_core.documents import Document
-from Memory.vector_store import get_vector_store
+from jitap.Memory.vector_store import get_vector_store
 
 logger = logging.getLogger(__name__)
 

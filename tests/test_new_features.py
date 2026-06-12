@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from TUI.main import _summarize_output
+from jitap.TUI.main import _summarize_output
 
 
 def test_summarize_success_with_output():
@@ -30,7 +30,7 @@ def test_summarize_detects_traceback():
 
 def test_hotkey_top9(tmp_data_dir, fake_chroma):
     """验证 get_all 排序。fake_chroma fixture 短路 ollama embed。"""
-    from Memory.script import save, get_all, increment_use, clear
+    from jitap.Memory.script import save, get_all, increment_use, clear
     clear()
     for i in range(12):
         s = save(f"script_{i:02d}", f"x={i}", f"task {i}")
@@ -44,6 +44,6 @@ def test_hotkey_top9(tmp_data_dir, fake_chroma):
 
 def test_status_text():
     """JitapApp 应该能构造。"""
-    from TUI.main import JitapApp
+    from jitap.TUI.main import JitapApp
     # 仅 import 验证不崩
     assert JitapApp is not None

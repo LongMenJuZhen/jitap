@@ -9,8 +9,8 @@ pytestmark = pytest.mark.tui
 
 
 def test_tab_complete_by_hotkey(tmp_data_dir):
-    from Memory.script import clear, save, set_hotkey
-    from TUI.main import JitapApp
+    from jitap.Memory.script import clear, save, set_hotkey
+    from jitap.TUI.main import JitapApp
     clear()
     s = save("PDF 提取", "x")
     set_hotkey(s.script_id, "pt")
@@ -29,8 +29,8 @@ def test_tab_complete_by_hotkey(tmp_data_dir):
 
 
 def test_tab_complete_by_title_prefix(tmp_data_dir):
-    from Memory.script import clear, save
-    from TUI.main import JitapApp
+    from jitap.Memory.script import clear, save
+    from jitap.TUI.main import JitapApp
     clear()
     save("PDF 提取", "x")
     save("PDF 转图片", "y")
@@ -50,8 +50,8 @@ def test_tab_complete_by_title_prefix(tmp_data_dir):
 
 
 def test_tab_complete_no_match(tmp_data_dir):
-    from Memory.script import clear
-    from TUI.main import JitapApp
+    from jitap.Memory.script import clear
+    from jitap.TUI.main import JitapApp
     clear()
 
     async def _run():
@@ -69,8 +69,8 @@ def test_tab_complete_no_match(tmp_data_dir):
 
 
 def test_tab_complete_ignores_slash(tmp_data_dir):
-    from Memory.script import clear
-    from TUI.main import JitapApp
+    from jitap.Memory.script import clear
+    from jitap.TUI.main import JitapApp
     clear()
 
     async def _run():

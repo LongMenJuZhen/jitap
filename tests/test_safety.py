@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from Memory.safety import check_dangerous, risk_level, format_findings
+from jitap.Memory.safety import check_dangerous, risk_level, format_findings
 
 
 def test_safe_code():

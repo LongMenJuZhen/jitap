@@ -50,7 +50,7 @@ class VectorStore:
     ):
         from langchain_ollama import OllamaEmbeddings
 
-        from Memory.settings import get_config, get_paths
+        from jitap.Memory.settings import get_config, get_paths
 
         self.persist_dir: Path = persist_dir or get_paths().lib_dir
         self.persist_dir.mkdir(parents=True, exist_ok=True)
@@ -58,7 +58,7 @@ class VectorStore:
         self.embed_model_name: str = model or get_config().embed_model
         self.embed_model = OllamaEmbeddings(model=self.embed_model_name)
 
-        from i18n import t as _t
+        from jitap.i18n import t as _t
         assert _ollama_api("/api/version") is not None, _t(
             "vector.ollama.down", model=self.embed_model_name
         )
