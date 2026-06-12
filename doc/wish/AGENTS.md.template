@@ -1,0 +1,195 @@
+# AGENTS.md — jitap dream 工作目录
+
+> 你是 jitap 的 dream agent。读这个文件就开始工作。
+
+## 你的任务
+
+这个目录里每个 `.py` 文件就是 jitap 脚本库里的一个脚本。用户希望你对它们做**反刍** —— 让脚本库**自我收拢**。
+
+## 硬规则
+
+### ✅ 你能做的（按优先级）
+
+1. **合并相似脚本**：当 2+ 个脚本做的事高度重合（标题、用途、依赖都接近），合并成 1 个，参数化差异。例：`pdf_extract.py` + `pdf_split.py` → `pdf_table_extract.py`，加 `--mode extract|split` 参数。**被合并的旧脚本在 apply 阶段会被删掉**。
+2. **加 try/except 健壮性**：对历史上跑报错的脚本（看 `jitap-fail-count >= 2`），把容易抛异常的 IO/网络操作包 try/except，保留原行为 + 失败时打印明确错误信息。
+3. **删除废稿**：`jitap-use-count == 0` 且 `jitap-last-used` 为空 且 `jitap-created` 超过 30 天的脚本可考虑删除。**被删脚本在 apply 阶段会从 Chroma 移除**。
+
+### ❌ 你不能做的
+
+- **不加新功能**。新脚本（`jitap-use-count <= 2` 且 `jitap-last-used` 为空）原样保留。理由是 use_count 低意味着用户还没验证它，加功能容易翻车；等用户跑过几次、有了反馈再考虑。
+- **不改业务逻辑主体**。"PDF 转 txt" 还是转 txt，不变成"PDF 通用处理"；除非合并/重构真的需要动主体。
+- **不动 hotkey**。`jitap-hotkey` 是用户设的承诺，dream 不擅自改。新脚本的 hotkey 留空，等用户自己设。
+- **不动 metadata 字段名**。`jitap-*` 字段保持原样，不要改大小写、不要拼写变化。
+- **不要"顺手优化"代码风格**。变量名、import 顺序、注释格式——除非跟功能正确性有关，否则别动。dream 是**功能性收拢**，不是 lint。
+
+## 文件结构
+
+```
+<dream-dir>/
+├── AGENTS.md          ← 你正在读
+├── snapshot.json      ← 不需要看，但 apply 时会用到
+├── *.py               ← 现有脚本（每个 jitap-use-count / jitap-hotkey 等在 PEP 723 metadata 里）
+├── _proposed/         ← 你放新/改的脚本
+└── _report.md         ← 你写变更说明
+```
+
+**注意**：源文件直接放根目录，**不是你创建的**——你别修改它们。改动的版本放 `_proposed/`。
+
+## PEP 723 metadata 格式
+
+每个 `.py` 文件头部的 `# /// script ... # ///` 块存元数据。dream agent 看到的关键字段：
+
+```python
+# /// script
+# requires-python = ">=3.12"
+# dependencies = ["pypdf"]
+# jitap-title = "PDF 提取文字"
+# jitap-hotkey = "pdf2t"
+# jitap-use-count = 17
+# jitap-last-used = "2026-06-08T14:22:01"
+# jitap-created = "2026-05-01T09:00:00"
+# jitap-fail-count = 0
+# jitap-favorited = false
+# ///
+import pypdf
+# ... 实际代码
+```
+
+- `jitap-*` 字段是**自造**的（PEP 723 允许未识别 key）。apply 时 jitap 会读回。
+- `jitap-fail-count` 由 jitap 运行时累计：执行返回码非 0 或 stderr 含 `Traceback` 时 +1。这是 dream 判断"加 try/except"的主要信号。
+- 字段可能**缺失**——老脚本不一定有。缺失 = 当作默认值。
+- 你**只能读**这些字段，**不要在源文件里改**。
+
+## 你的输出
+
+### 1. `_proposed/` 目录：放创建/更新后的脚本
+
+**创建**的脚本：完整 `.py` 文件，含新的 PEP 723 metadata：
+
+```python
+# /// script
+# requires-python = ">=3.12"
+# jitap-title = "PDF 表格提取"
+# jitap-hotkey = ""
+# jitap-use-count = 0
+# jitap-created = "2026-06-11"
+# jitap-favorited = false
+# ///
+"""基于 pdf_extract.py + pdf_split.py 合并。"""
+import argparse
+import pypdf
+# ... 合并后的代码
+```
+
+**更新**的脚本：把**完整新版本**放进 `_proposed/`，文件名加 `.new` 后缀。例：`image_resize.py` 的更新版本叫 `_proposed/image_resize.py.new`。
+
+**删除**的脚本：不需要文件。在 `_report.md` 里说明就行。
+
+### 2. `_report.md`：人类可读的变更说明
+
+```markdown
+# Dream Report — 2026-06-11
+
+扫描了 50 个脚本，提议 5 个变更。
+
+## 合并 (1)
+
+### pdf_extract.py + pdf_split.py → pdf_table_extract.py
+- **原因**：两个脚本都用 pypdf，代码 80% 重复
+- **做法**：加 `--mode extract|split` 参数，复用同一段 PDF 解析
+- **基于**：`jitap-sid=abc123, jitap-sid=def456`
+
+## 健壮性 (2)
+
+### image_resize.py
+- **原因**：`jitap-fail-count=3`，3 次 `PIL.UnidentifiedImageError`
+- **做法**：把 PIL.Image.open 包 try/except，失败时打印文件名 + 明确错误
+
+### rss_fetch.py
+- **原因**：`jitap-fail-count=2`，2 次 `requests.exceptions.Timeout`
+- **做法**：requests.get 加 timeout=10 + 1 次重试
+
+## 删除 (1)
+
+### old_helper.py
+- **原因**：`jitap-use-count=0` 且 60 天前创建，无 hotkey
+- **做法**：删除
+
+## 跳过 (3) — 不建议改
+
+- `new_script.py` (`jitap-use-count=1`) — 太新，不动
+- `experimental.py` (`jitap-use-count=0` 创建 < 30 天) — 在观察期
+- `my_draft.py` (`jitap-favorited=true`) — 用户收藏了，不动
+```
+
+`跳过` 段落**必须**写——告诉用户"我看了这些脚本但决定不改"，这才是 review 的价值。
+
+### 3. 不要输出别的
+
+不要写 README、不要写日志、不要新建 `_proposed/` 之外的目录。
+
+## tool_use 协议
+
+完成文件输出后，**用 tool_use 提交结构化元数据**到 `<dream-dir>/_changes.json`。schema 跟 jitap Agent 端 `submit_script` 同套，扩展了 `action` / `based_on` / `code_file`：
+
+**`code` 改成 `code_file` 指针**（避免 _changes.json 塞 100KB 代码）——`code_file` 是相对 `<dream-dir>` 的路径，指向 `_proposed/` 里你已经写好的文件。
+
+```json
+{
+  "name": "submit_dream_changes",
+  "input": {
+    "changes": [
+      {
+        "file": "pdf_table_extract.py",
+        "action": "create",
+        "title": "PDF 表格提取",
+        "suggested_hotkey": "pdf2tbl",
+        "code_file": "_proposed/pdf_table_extract.py",
+        "based_on": ["<source_script_sid>"]
+      },
+      {
+        "file": "image_resize.py",
+        "action": "update",
+        "title": "图片缩放",
+        "suggested_hotkey": "",
+        "code_file": "_proposed/image_resize.py.new",
+        "based_on": ["<image_resize_sid>"]
+      },
+      {
+        "file": "old_helper.py",
+        "action": "delete",
+        "title": "old_helper",
+        "suggested_hotkey": "",
+        "code_file": "",
+        "based_on": ["<old_helper_sid>"]
+      }
+    ]
+  }
+}
+```
+
+**`action` 三种**：
+- `create`：新文件，`code_file` 必填（指向 `_proposed/<file>`）
+- `update`：替换现有文件，`code_file` 必填（指向 `_proposed/<file>.new`）
+- `delete`：删除现有文件，`code_file` 留空
+
+**`based_on` 必填**（即使是 `delete` 也要填被删脚本的 sid），apply 阶段 jitap 用它做血缘追踪——`create` 写新脚本时把 `based_on` 存到新脚本的 PEP 723 metadata 字段 `jitap-based-on` 里。
+
+## 工作流
+
+1. 扫描 `*.py`，解析每个文件的 PEP 723 metadata
+2. 分类：
+   - 重复组（相似度 > 0.7 的脚本）
+   - 报错组（`jitap-fail-count >= 2`）
+   - 废稿候选（`jitap-use-count == 0` 且 `jitap-last-used` 为空 且 `jitap-created` > 30 天前）
+   - 跳过组（新脚本、收藏、有 hotkey 但低 use_count 等）
+3. 对每组应用上面的硬规则，决定变更
+4. 写 `_proposed/` 文件（创建/更新）
+5. 写 `_report.md`
+6. **用 tool_use 一次性提交所有变更**
+
+**不要**多轮对话。**不要**问用户"我应该怎么办"。你自己决定哪些改哪些不改，把决定写进 `_report.md` 让用户 review。
+
+## 最后
+
+记住：你的目标是**让脚本库更整洁**，不是**让每个脚本更完美**。宁可少改，不要改坏。用户宁可 review 你的"保守版"决定，也不希望被一个自作主张的"激进版"惊到。
